@@ -763,7 +763,7 @@ fn mask_secret(s: str) -> str {
 }
 
 pub fn draw(s: AppState, mut v: ui.View<Msg>) {
-    // Tactile Neo-Swiss palette: Warm Stone, Forest Charcoal, 1px Hairlines, Muted Pastels
+    // Tactile Neo-Swiss palette: Warm Stone, Forest Charcoal, 1px Hairlines, Muted Pastels + Georgia Serif
     let bg_root = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(0xF4F5F0, 1.0)) })
     let bg_nav = v.style(ui.Style {
         bg: .Some(ui.Color.from_rgb(0xF4F5F0, 1.0)),
@@ -964,11 +964,12 @@ pub fn draw(s: AppState, mut v: ui.View<Msg>) {
         border: .Some(ui.Color.from_rgb(0xCFD5CA, 1.0)),
     })
 
-    // Typography
-    let txt_hero = v.style(ui.Style { color: .Some(ui.Color.from_rgb(0x181D1A, 1.0)), font: ui.Font.sized(24.0, 1) })
+    // Typography (face 2 = Georgia Serif for editorial titles & brand)
+    let txt_hero = v.style(ui.Style { color: .Some(ui.Color.from_rgb(0x181D1A, 1.0)), font: ui.Font.sized(26.0, 2) })
+    let txt_brand_serif = v.style(ui.Style { color: .Some(ui.Color.from_rgb(0x181D1A, 1.0)), font: ui.Font.sized(15.0, 2) })
     let txt_ink = v.style(ui.Style { color: .Some(ui.Color.from_rgb(0x181D1A, 1.0)), font: ui.Font.sized(13.0, 1) })
     let txt_on_dark = v.style(ui.Style { color: .Some(ui.Color.from_rgb(0xFFFFFF, 1.0)), font: ui.Font.sized(13.0, 1) })
-    let txt_section = v.style(ui.Style { color: .Some(ui.Color.from_rgb(0x181D1A, 1.0)), font: ui.Font.sized(14.0, 1) })
+    let txt_section = v.style(ui.Style { color: .Some(ui.Color.from_rgb(0x181D1A, 1.0)), font: ui.Font.sized(15.0, 2) })
     let txt_muted = v.style(ui.Style { color: .Some(ui.Color.from_rgb(0x555E58, 1.0)), font: ui.Font.sized(12.0, 0) })
     let txt_mint = v.style(ui.Style { color: .Some(ui.Color.from_rgb(0x15472C, 1.0)), font: ui.Font.sized(12.0, 1) })
     let txt_sky = v.style(ui.Style { color: .Some(ui.Color.from_rgb(0x19355E, 1.0)), font: ui.Font.sized(12.0, 1) })
@@ -1040,7 +1041,7 @@ pub fn draw(s: AppState, mut v: ui.View<Msg>) {
                     sym_icon(mut v, "bt_ic", "cylinder.split.1x2", 14.0, txt_ink)
                 }
                 v.row("bt_l", ui.Box { w: .Hug, h: .Hug, style: tag_lbl }) { mut v =>
-                    v.text("bt_l_t", "pgblood", txt_ink)
+                    v.text("bt_l_t", "pgblood", txt_brand_serif)
                 }
             }
             v.row("global_actions", ui.Box { w: .Hug, h: .Hug, gap: 8.0, align: .Center }) { mut v =>
@@ -1591,6 +1592,7 @@ fn render_preview_bgra(raw_path: str, mode: str) -> u8 needs { ui.WindowHost, st
     let sh = ui.Window.open(1280.0, 820.0, "pgblood — PostgreSQL Client", .Dark, .Headless {})
     defer sh.close()
     if !sh.is_open() { return 2u8 }
+    let _ = sh.font(2u8, "Georgia", 0u8)
     let w = ui.Scene.open<Msg>(8192, 1280.0, 820.0)
     let s = if mode == "onboard" {
         AppState {
@@ -1735,6 +1737,7 @@ pub fn main() -> u8 {
                     provide { ui.WindowHost } {
                     let r = ui.app.Runner.open<ui.app.Main, Msg>()
                     defer r.close()
+                    r.font(2u8, "Georgia", 0u8)
                     let s = AppState {}
                     if load_saved_config() is .Some(cfg) {
                         s.onboarded = cfg.onboarded
