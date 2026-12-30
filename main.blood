@@ -35,6 +35,8 @@ pub enum Msg {
     ConnectOrDisconnect
     RefreshTables
     ReindexRag
+    ToggleTreeNode(str)
+    SelectDbObject(u64)
     SelectTable(u64)
     RunQuery
     ForceRunQuery
@@ -82,6 +84,8 @@ pub struct AppState {
     pub rag_status: str = "Schema RAG: Not indexed"
     pub connected: bool = false
     pub tables: Vec<TableInfo> = []
+    pub db_objects: Vec<DbObject> = []
+    pub collapsed: std.Set<str> = std.Set.new<str>()
     pub rich_tables: Vec<RichTableInfo> = []
     pub foreign_keys: Vec<ForeignKeyInfo> = []
     pub schema_index: SchemaVectorIndex = SchemaVectorIndex {}
@@ -103,6 +107,7 @@ fn disconnect(mut s: AppState, mut conn_slot: Option<pg.Conn>) needs { std.sys.N
     }
     s.connected = false
     s.tables = []
+    s.db_objects = []
     s.rich_tables = []
     s.foreign_keys = []
     s.schema_index = SchemaVectorIndex {}
@@ -129,9 +134,15 @@ fn sync_schema_and_rag(mut s: AppState, mut conn: pg.Conn) needs { std.sys.Net, 
                 .Err(_) => []
             }
             let fk_count = fk_list.len()
+            let objs = try { fetch_db_objects(mut conn)? }
+            let obj_list: Vec<DbObject> = match move objs {
+                .Ok(list) => move list
+                .Err(_) => []
+            }
             let idx = index_schema_with_fks(rich_tables.view_of(), fk_list.view_of())
             let n = tbls.len()
             s.tables = move tbls
+            s.db_objects = move obj_list
             s.rich_tables = move rich_tables
             s.foreign_keys = move fk_list
             s.schema_index = move idx
@@ -516,6 +527,42 @@ pub fn on_msg(mut s: AppState, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             s.pending = .RefreshTables
             s.status = "Re-indexing tables, columns & FKs for RAG..."
         }
+        .ToggleTreeNode(key) => {
+            if s.collapsed.contains(key) {
+                let _ = s.collapsed.remove(key)
+            } else {
+                let _ = s.collapsed.insert(move key)
+            }
+        }
+        .SelectDbObject(ix) => {
+            let .Some(obj) = s.db_objects.get_view(ix) else { return }
+            if obj.kind == "sequence" {
+                match try { build_sequence_preview_sql(obj.schema, obj.name)? } {
+                    .Ok(q) => {
+                        set_sql_text(mut s, move q)
+                        s.pending = .RunQuery
+                    }
+                    .Err(e) => {
+                        s.status = "Invalid identifier: ${format_pg_error(e)}"
+                    }
+                }
+            } else if obj.kind == "function" {
+                let qs = pg.quote_ident(obj.schema) catch { _ => obj.schema.clone() }
+                let qn = pg.quote_ident(obj.name) catch { _ => obj.name.clone() }
+                set_sql_text(mut s, "SELECT $qs.$qn();")
+                s.status = "Loaded function ${obj.schema}.${obj.name}()"
+            } else {
+                match try { build_preview_sql(obj.schema, obj.name, 200)? } {
+                    .Ok(q) => {
+                        set_sql_text(mut s, move q)
+                        s.pending = .RunQuery
+                    }
+                    .Err(e) => {
+                        s.status = "Invalid identifier: ${format_pg_error(e)}"
+                    }
+                }
+            }
+        }
         .SelectTable(ix) => {
             let .Some(t) = s.tables.get_view(ix) else { return }
             match try { build_preview_sql(t.schema, t.name, 200)? } {
@@ -566,6 +613,74 @@ pub fn on_msg(mut s: AppState, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             let next_start = (s.page + 1) * s.page_size
             if next_start < s.grid.rows.len() {
                 s.page += 1
+            }
+        }
+    }
+}
+
+fn parse_conn_label(url: str) -> str {
+    let trimmed = url.trim()
+    let parts_scheme = trimmed.split("://")
+    let after_scheme = if parts_scheme.len() >= 2 { parts_scheme[1].clone() } else { trimmed.clone() }
+    let parts_q = after_scheme.split("?")
+    let no_query = parts_q[0]
+    let parts_at = no_query.split("@")
+    let host_part = if parts_at.len() >= 2 { parts_at[1] } else { no_query }
+    let parts_slash = host_part.split("/")
+    if parts_slash.len() >= 2 && !parts_slash[1].is_empty() {
+        return "${parts_slash[1]} @ ${parts_slash[0]}"
+    }
+    if host_part.is_empty() { "postgres" } else { host_part.clone() }
+}
+
+fn draw_tree_group(
+    mut v: ui.View<Msg>,
+    s: AppState,
+    schema_name: str,
+    kind_key: str,
+    label: str,
+    match_kind_a: str,
+    match_kind_b: str,
+    btn_grp: ui.StyleId,
+    btn_tbl: ui.StyleId,
+    txt_ink: ui.StyleId,
+    txt_cell: ui.StyleId,
+    txt_muted: ui.StyleId,
+) {
+    let count: u64 = 0
+    for i in 0..s.db_objects.len() {
+        let .Some(o) = s.db_objects.get_view(i) else { continue }
+        if o.schema == schema_name && (o.kind == match_kind_a || o.kind == match_kind_b) {
+            count += 1
+        }
+    }
+    if count == 0 {
+        return
+    }
+    let g_key = "grp:$schema_name:$kind_key"
+    let is_col = s.collapsed.contains(g_key)
+    let arrow = if is_col { "▸" } else { "▾" }
+    v.row("tg_${schema_name}_$kind_key", ui.Box { w: .Fill, h: .Hug, pad: ui.Insets { left: 10.0, top: 2.0, right: 0.0, bottom: 2.0, specified: true } }) { mut v =>
+        v.row("tgb_${schema_name}_$kind_key", ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween, align: .Center, style: btn_grp }) { mut v =>
+            v.on_click(Msg.ToggleTreeNode(g_key.clone()))
+            v.text("tgl_${schema_name}_$kind_key", "$arrow $label ($count)", txt_muted)
+        }
+    }
+    if !is_col {
+        for i in 0..s.db_objects.len() {
+            let .Some(o) = s.db_objects.get_view(i) else { continue }
+            if o.schema == schema_name && (o.kind == match_kind_a || o.kind == match_kind_b) {
+                v.row("ti_${schema_name}_${kind_key}_$i", ui.Box { w: .Fill, h: .Hug, pad: ui.Insets { left: 20.0, top: 1.0, right: 0.0, bottom: 1.0, specified: true } }) { mut v =>
+                    v.row("tib_${schema_name}_${kind_key}_$i", ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween, align: .Center, style: btn_tbl }) { mut v =>
+                        v.on_click(Msg.SelectDbObject(i))
+                        v.text("tin_${schema_name}_${kind_key}_$i", o.name, txt_cell)
+                        if o.kind == "table" {
+                            v.text("tir_${schema_name}_${kind_key}_$i", "~${o.row_estimate}", txt_muted)
+                        } else {
+                            v.text("tir_${schema_name}_${kind_key}_$i", o.kind, txt_muted)
+                        }
+                    }
+                }
             }
         }
     }
@@ -890,22 +1005,56 @@ pub fn draw(s: AppState, mut v: ui.View<Msg>) {
 
         // Main split: architectural sidebar + workspace
         v.row("body", ui.Box { w: .Fill, h: .Fill, gap: 0.0 }) { mut v =>
-            // Left sidebar: recessed stone table list
-            v.col("sidebar", ui.Box { w: .Fixed { pt: 256.0 }, h: .Fill, gap: 10.0, style: bg_sidebar }) { mut v =>
+            // Left sidebar: Connections -> Schemas -> Tables / Views / Sequences / Functions
+            let btn_tree_hdr = v.style(ui.Style {
+                bg: .Some(ui.Color.from_rgb(0xECEEE7, 1.0)),
+                hover_bg: .Some(ui.Color.from_rgb(0xE2E5DC, 1.0)),
+                pad: ui.Insets.xy(8.0, 5.0),
+                radius: 4.0,
+                corners: .Rounded,
+            })
+            v.col("sidebar", ui.Box { w: .Fixed { pt: 268.0 }, h: .Fill, gap: 8.0, style: bg_sidebar }) { mut v =>
                 v.row("sb_hdr", ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween, align: .Center }) { mut v =>
-                    v.text("sb_title", "TABLES (${s.tables.len()})", txt_section)
+                    v.text("sb_title", "EXPLORER", txt_section)
                     pill_btn(mut v, "refresh_btn", "Refresh", btn_secondary, txt_ink, Msg.RefreshTables)
                 }
                 v.scroll("tables_scroll", ui.Box { w: .Fill, h: .Fill, gap: 4.0 }) { mut v =>
-                    if s.tables.is_empty() {
-                        v.text("no_tables", "Connect to index schemas", txt_muted)
-                    } else {
-                        for i in 0..s.tables.len() {
-                            let .Some(t) = s.tables.get_view(i) else { continue }
-                            v.row("tbl_$i", ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween, align: .Center, style: btn_tbl }) { mut v =>
-                                v.on_click(Msg.SelectTable(i))
-                                v.text("tn_$i", "${t.schema}.${t.name}", txt_cell)
-                                v.text("tr_$i", "~${t.row_estimate}", txt_muted)
+                    let conn_col = s.collapsed.contains("conn")
+                    let conn_arrow = if conn_col { "▸" } else { "▾" }
+                    let conn_lbl = parse_conn_label(s.url)
+                    v.row("conn_node", ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween, align: .Center, style: btn_tree_hdr }) { mut v =>
+                        v.on_click(Msg.ToggleTreeNode("conn"))
+                        v.text("conn_node_t", "$conn_arrow $conn_lbl", txt_ink)
+                        v.text("conn_dot", if s.connected { "●" } else { "○" }, if s.connected { txt_mint } else { txt_muted })
+                    }
+                    if !conn_col {
+                        if s.db_objects.is_empty() && s.tables.is_empty() {
+                            v.text("no_tables", "  Connect to browse schemas", txt_muted)
+                        } else {
+                            let schemas: Vec<str> = []
+                            for i in 0..s.db_objects.len() {
+                                let .Some(o) = s.db_objects.get_view(i) else { continue }
+                                if !schemas.contains(o.schema) {
+                                    schemas.push(o.schema.clone())
+                                }
+                            }
+                            for sc_ix in 0..schemas.len() {
+                                let .Some(sc) = schemas.get_view(sc_ix) else { continue }
+                                let sc_key = "schema:$sc"
+                                let sc_col = s.collapsed.contains(sc_key)
+                                let sc_arrow = if sc_col { "▸" } else { "▾" }
+                                v.row("sc_node_$sc_ix", ui.Box { w: .Fill, h: .Hug, pad: ui.Insets { left: 6.0, top: 2.0, right: 0.0, bottom: 2.0, specified: true } }) { mut v =>
+                                    v.row("sc_btn_$sc_ix", ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween, align: .Center, style: btn_tree_hdr }) { mut v =>
+                                        v.on_click(Msg.ToggleTreeNode(sc_key.clone()))
+                                        v.text("sc_lbl_$sc_ix", "$sc_arrow $sc", txt_sky)
+                                    }
+                                }
+                                if !sc_col {
+                                    draw_tree_group(mut v, s, sc, "tbl", "Tables", "table", "table", btn_tree_hdr, btn_tbl, txt_ink, txt_cell, txt_muted)
+                                    draw_tree_group(mut v, s, sc, "view", "Views", "view", "matview", btn_tree_hdr, btn_tbl, txt_ink, txt_cell, txt_muted)
+                                    draw_tree_group(mut v, s, sc, "seq", "Sequences", "sequence", "sequence", btn_tree_hdr, btn_tbl, txt_ink, txt_cell, txt_muted)
+                                    draw_tree_group(mut v, s, sc, "fn", "Functions", "function", "function", btn_tree_hdr, btn_tbl, txt_ink, txt_cell, txt_muted)
+                                }
                             }
                         }
                     }
@@ -1338,6 +1487,14 @@ fn render_preview_bgra(raw_path: str, mode: str) -> u8 needs { ui.WindowHost, st
                 TableInfo { schema: "public", name: "embeddings", row_estimate: 48310 },
                 TableInfo { schema: "public", name: "agent_runs", row_estimate: 912 },
             ],
+            db_objects: [
+                DbObject { schema: "public", name: "documents", kind: "table", row_estimate: 1420 },
+                DbObject { schema: "public", name: "document_chunks", kind: "table", row_estimate: 48310 },
+                DbObject { schema: "public", name: "embeddings", kind: "table", row_estimate: 48310 },
+                DbObject { schema: "public", name: "active_chunks_v", kind: "view", row_estimate: 0 },
+                DbObject { schema: "public", name: "documents_id_seq", kind: "sequence", row_estimate: 0 },
+                DbObject { schema: "public", name: "match_chunks", kind: "function", row_estimate: 0 },
+            ],
             rich_tables: [
                 RichTableInfo {
                     schema: "public", name: "documents", row_estimate: 1420,
@@ -1401,6 +1558,14 @@ fn render_preview_bgra(raw_path: str, mode: str) -> u8 needs { ui.WindowHost, st
                 TableInfo { schema: "public", name: "document_chunks", row_estimate: 48310 },
                 TableInfo { schema: "public", name: "embeddings", row_estimate: 48310 },
                 TableInfo { schema: "public", name: "agent_runs", row_estimate: 912 },
+            ],
+            db_objects: [
+                DbObject { schema: "public", name: "documents", kind: "table", row_estimate: 1420 },
+                DbObject { schema: "public", name: "document_chunks", kind: "table", row_estimate: 48310 },
+                DbObject { schema: "public", name: "embeddings", kind: "table", row_estimate: 48310 },
+                DbObject { schema: "public", name: "active_chunks_v", kind: "view", row_estimate: 0 },
+                DbObject { schema: "public", name: "documents_id_seq", kind: "sequence", row_estimate: 0 },
+                DbObject { schema: "public", name: "match_chunks", kind: "function", row_estimate: 0 },
             ],
             grid: GridData {
                 columns: ["id", "doc_id", "chunk_index", "preview", "token_count"],
@@ -1517,4 +1682,5 @@ test "on_msg updates url, sql safety, prompt, and onboarding" {
     assert s.pending == .None
     on_msg(mut s, Msg.ForceRunQuery, mut cmds)
     assert s.pending == .RunQuery
+    assert parse_conn_label("postgres://rag:pass@localhost:5432/testdb?sslmode=prefer") == "testdb @ localhost:5432"
 }

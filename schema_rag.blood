@@ -5,6 +5,13 @@ pub struct ColumnInfo {
     pub data_type: str
 }
 
+pub struct DbObject {
+    pub schema: str
+    pub name: str
+    pub kind: str
+    pub row_estimate: i64
+}
+
 pub struct ForeignKeyInfo {
     pub constraint_name: str
     pub from_schema: str
