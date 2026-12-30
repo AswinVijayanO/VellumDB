@@ -3,6 +3,12 @@ namespace pgblood
 pub enum Msg {
     SetUrl(str)
     SetSql(str)
+    SetSqlLine(u64, str)
+    InsertSqlLineAfter(u64)
+    RemoveSqlLine(u64)
+    FocusSqlLine(u64)
+    FormatSql
+    FocusTarget(str)
     SetPrompt(str)
     SetLlmEndpoint(str)
     SetLlmModel(str)
@@ -54,6 +60,7 @@ pub struct AppState {
     pub onboarded: bool = false
     pub url: str = "postgres://postgres:postgres@localhost:5432/postgres?sslmode=prefer"
     pub sql: str = "SELECT version();"
+    pub sql_lines: Vec<str> = ["SELECT version();"]
     pub sql_risk: SqlRisk = .Safe
     pub prompt: str = ""
     pub llm: LlmConfig = LlmConfig {}
@@ -209,15 +216,20 @@ fn do_run_query(mut s: AppState, mut conn_slot: Option<pg.Conn>) needs { std.sys
     }
 }
 
+fn set_sql_text(mut s: AppState, move q: str) {
+    s.sql_risk = analyze_sql_safety(q)
+    s.sql_lines = split_sql_lines(q)
+    s.sql = move q
+}
+
 fn do_ask_ai(mut s: AppState, mut conn_slot: Option<pg.Conn>, run_after: bool) needs { http.Client, std.sys.Net, std.sys.Poll, std.sys.Clock, tls.Tls } {
     let (rag_ctx, rag_summary) = build_rag_prompt_context(s.schema_index, s.prompt, 12)
     s.rag_status = rag_summary.clone()
     let res = try { nl_to_sql(s.llm, s.prompt, rag_ctx)? }
     match move res {
         .Ok(generated_sql) => {
-            let risk = analyze_sql_safety(generated_sql)
-            s.sql = move generated_sql
-            s.sql_risk = risk
+            let formatted = format_sql_multiline(generated_sql)
+            set_sql_text(mut s, move formatted)
             if run_after {
                 if s.sql_risk is .Safe {
                     do_run_query(mut s, mut conn_slot)
@@ -260,6 +272,7 @@ fn load_active_tab(mut s: AppState) {
     }
     let .Some(t) = s.tabs.get_view(s.active_tab) else { return }
     s.sql = t.sql.clone()
+    s.sql_lines = split_sql_lines(s.sql)
     s.sql_risk = analyze_sql_safety(s.sql)
     s.prompt = t.prompt.clone()
     s.grid = GridData {
@@ -272,12 +285,80 @@ fn load_active_tab(mut s: AppState) {
     s.page = t.page
 }
 
-pub fn on_msg(mut s: AppState, move msg: Msg, mut _cmds: ui.Cmds<Msg>) {
+fn sql_line_id(ix: u64) -> ui.Id {
+    ui.key("root").child("body").child("workspace").child("sql_card").child("sql_lines_scroll").child("sql_lr_$ix").child("sql_line_$ix")
+}
+
+pub fn on_msg(mut s: AppState, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
     match move msg {
         .SetUrl(u) => s.url = move u
-        .SetSql(q) => {
-            s.sql_risk = analyze_sql_safety(q)
-            s.sql = move q
+        .SetSql(q) => set_sql_text(mut s, move q)
+        .SetSqlLine(ix, line_val) => {
+            if ix < s.sql_lines.len() {
+                s.sql_lines[ix] = move line_val
+                let joined = join_sql_lines(s.sql_lines.view_of())
+                s.sql_risk = analyze_sql_safety(joined)
+                s.sql = move joined
+            }
+        }
+        .InsertSqlLineAfter(ix) => {
+            let next_lines: Vec<str> = Vec.with_capacity(s.sql_lines.len() + 1)
+            for i in 0..s.sql_lines.len() {
+                next_lines.push(s.sql_lines[i].clone())
+                if i == ix {
+                    next_lines.push("")
+                }
+            }
+            if next_lines.is_empty() {
+                next_lines.push("")
+            }
+            s.sql_lines = move next_lines
+            let joined = join_sql_lines(s.sql_lines.view_of())
+            s.sql_risk = analyze_sql_safety(joined)
+            s.sql = move joined
+            let target = if ix + 1 < s.sql_lines.len() { ix + 1 } else { 0 }
+            cmds.focus(sql_line_id(target))
+        }
+        .RemoveSqlLine(ix) => {
+            if s.sql_lines.len() <= 1 || ix >= s.sql_lines.len() {
+                return
+            }
+            let next_lines: Vec<str> = Vec.with_capacity(s.sql_lines.len() - 1)
+            for i in 0..s.sql_lines.len() {
+                if i != ix {
+                    next_lines.push(s.sql_lines[i].clone())
+                }
+            }
+            s.sql_lines = move next_lines
+            let joined = join_sql_lines(s.sql_lines.view_of())
+            s.sql_risk = analyze_sql_safety(joined)
+            s.sql = move joined
+            let target = if ix > 0 { ix - 1 } else { 0 }
+            cmds.focus(sql_line_id(target))
+        }
+        .FocusSqlLine(ix) => {
+            if ix < s.sql_lines.len() {
+                cmds.focus(sql_line_id(ix))
+            }
+        }
+        .FormatSql => {
+            let fmt = format_sql_multiline(s.sql)
+            set_sql_text(mut s, move fmt)
+        }
+        .FocusTarget(name) => {
+            if name == "url" {
+                cmds.focus(ui.key("root").child("navbar").child("url"))
+            } else if name == "nl" {
+                cmds.focus(ui.key("root").child("body").child("workspace").child("ai_card").child("ai_row").child("nl_input"))
+            } else if name == "sql0" {
+                cmds.focus(sql_line_id(0))
+            } else if name == "ob_url" {
+                cmds.focus(ui.key("onboard_root").child("onboard_card").child("ob_db_sec").child("ob_url"))
+            } else if name == "ob_ep" {
+                cmds.focus(ui.key("onboard_root").child("onboard_card").child("ob_llm_sec").child("ob_ep"))
+            } else if name == "ob_mod" {
+                cmds.focus(ui.key("onboard_root").child("onboard_card").child("ob_llm_sec").child("ob_llm_r2").child("ob_mod"))
+            }
         }
         .SetPrompt(p) => s.prompt = move p
         .SetLlmEndpoint(ep) => s.llm.endpoint = move ep
@@ -337,8 +418,7 @@ pub fn on_msg(mut s: AppState, move msg: Msg, mut _cmds: ui.Cmds<Msg>) {
         .UseHistory(ix) => {
             if ix < s.history.len() {
                 let .Some(h) = s.history.get_view(ix) else { return }
-                s.sql = h.sql.clone()
-                s.sql_risk = analyze_sql_safety(s.sql)
+                set_sql_text(mut s, h.sql.clone())
                 s.show_history = false
             }
         }
@@ -348,8 +428,8 @@ pub fn on_msg(mut s: AppState, move msg: Msg, mut _cmds: ui.Cmds<Msg>) {
             let .Some(fk) = s.foreign_keys.get_view(ix) else { return }
             match try { build_fk_join_sql(fk, 50)? } {
                 .Ok(q) => {
-                    s.sql_risk = analyze_sql_safety(q)
-                    s.sql = move q
+                    let fmt = format_sql_multiline(q)
+                    set_sql_text(mut s, move fmt)
                     s.show_er = false
                     s.pending = .RunQuery
                 }
@@ -384,8 +464,7 @@ pub fn on_msg(mut s: AppState, move msg: Msg, mut _cmds: ui.Cmds<Msg>) {
             let .Some(t) = s.tables.get_view(ix) else { return }
             match try { build_preview_sql(t.schema, t.name, 200)? } {
                 .Ok(q) => {
-                    s.sql_risk = analyze_sql_safety(q)
-                    s.sql = move q
+                    set_sql_text(mut s, move q)
                     s.pending = .RunQuery
                 }
                 .Err(e) => {
@@ -411,18 +490,15 @@ pub fn on_msg(mut s: AppState, move msg: Msg, mut _cmds: ui.Cmds<Msg>) {
             s.status = "Searching schema vectors & asking ${s.llm.model}..."
         }
         .PresetVersion => {
-            s.sql = "SELECT version();"
-            s.sql_risk = .Safe
+            set_sql_text(mut s, "SELECT version();")
             s.pending = .RunQuery
         }
         .PresetTables => {
-            s.sql = "SELECT schemaname, tablename, tableowner FROM pg_tables WHERE schemaname NOT IN ('pg_catalog', 'information_schema') ORDER BY schemaname, tablename;"
-            s.sql_risk = .Safe
+            set_sql_text(mut s, "SELECT schemaname, tablename, tableowner\nFROM pg_tables\nWHERE schemaname NOT IN ('pg_catalog', 'information_schema')\nORDER BY schemaname, tablename;")
             s.pending = .RunQuery
         }
         .PresetActivity => {
-            s.sql = "SELECT pid, usename, datname, state, left(query, 80) AS query FROM pg_stat_activity ORDER BY pid;"
-            s.sql_risk = .Safe
+            set_sql_text(mut s, "SELECT pid, usename, datname, state, left(query, 80) AS query\nFROM pg_stat_activity\nORDER BY pid;")
             s.pending = .RunQuery
         }
         .PrevPage => {
@@ -689,13 +765,16 @@ pub fn draw(s: AppState, mut v: ui.View<Msg>) {
                 v.col("ob_db_sec", ui.Box { w: .Fill, h: .Hug, gap: 8.0, style: bg_card }) { mut v =>
                     v.text("ob_db_lbl", "01 / POSTGRESQL CONNECTION", txt_section)
                     v.field("ob_url", "postgres://user:pass@localhost:5432/rag_platform", s.url, ui.FieldSpec { w: .Fill, h: .Fixed { pt: 38.0 }, style: bg_field }, { move val => Msg.SetUrl(move val) })
+                    v.key(.Tab, ui.Mods {}, Msg.FocusTarget("ob_ep"))
                 }
 
                 v.col("ob_llm_sec", ui.Box { w: .Fill, h: .Hug, gap: 8.0, style: bg_card }) { mut v =>
                     v.text("ob_llm_lbl", "02 / LLM PROVIDER (OPENAI-COMPATIBLE / OLLAMA / LM STUDIO)", txt_iris)
                     v.field("ob_ep", "Endpoint URL (e.g. http://localhost:1235/v1)", s.llm.endpoint, ui.FieldSpec { w: .Fill, h: .Fixed { pt: 36.0 }, style: bg_field }, { move val => Msg.SetLlmEndpoint(move val) })
+                    v.key(.Tab, ui.Mods {}, Msg.FocusTarget("ob_mod"))
                     v.row("ob_llm_r2", ui.Box { w: .Fill, h: .Hug, gap: 8.0, align: .Center }) { mut v =>
                         v.field("ob_mod", "Model (e.g. qwen2.5-coder:7b)", s.llm.model, ui.FieldSpec { w: .Fill, h: .Fixed { pt: 36.0 }, style: bg_field }, { move val => Msg.SetLlmModel(move val) })
+                        v.key(.Tab, ui.Mods {}, Msg.FocusTarget("ob_url"))
                         if s.editing_api_key || s.show_api_key {
                             v.field("ob_key", "API Key (optional)", s.llm.api_key, ui.FieldSpec { w: .Fixed { pt: 220.0 }, h: .Fixed { pt: 36.0 }, style: bg_field }, { move val => Msg.SetLlmKey(move val) })
                             pill_btn(mut v, "ob_key_done", "Hide", btn_secondary, txt_ink, Msg.ToggleEditApiKey)
@@ -732,6 +811,7 @@ pub fn draw(s: AppState, mut v: ui.View<Msg>) {
                 }
             }
             v.field("url", "postgres://user:pass@host:5432/db", s.url, ui.FieldSpec { w: .Fill, h: .Fixed { pt: 34.0 }, style: bg_field }, { move val => Msg.SetUrl(move val) })
+            v.key(.Tab, ui.Mods {}, Msg.FocusTarget("nl"))
             let conn_lbl = if s.connected { "Disconnect" } else { "Connect" }
             let conn_st = if s.connected { btn_secondary } else { btn_primary }
             let conn_txt = if s.connected { txt_ink } else { txt_on_dark }
@@ -947,25 +1027,51 @@ pub fn draw(s: AppState, mut v: ui.View<Msg>) {
                     v.row("ai_row", ui.Box { w: .Fill, h: .Hug, gap: 8.0, align: .Center }) { mut v =>
                         v.text("ai_lbl", "✦ ASK AI", txt_iris)
                         v.field("nl_input", "Ask in plain English — uses schema vector RAG", s.prompt, ui.FieldSpec { w: .Fill, h: .Fixed { pt: 36.0 }, style: bg_field }, { move val => Msg.SetPrompt(move val) })
+                        v.key(.Tab, ui.Mods {}, Msg.FocusTarget("sql0"))
                         pill_btn(mut v, "ai_sql_btn", "Generate SQL", btn_secondary, txt_ink, Msg.AskAiSql)
                         pill_btn(mut v, "ai_run_btn", "Ask & Run", btn_iris, txt_iris, Msg.AskAiAndRun)
                     }
                 }
 
-                // SQL Editor card
-                v.col("sql_card", ui.Box { w: .Fill, h: .Hug, gap: 10.0, style: bg_card }) { mut v =>
+                // Multiline SQL Editor card
+                v.col("sql_card", ui.Box { w: .Fill, h: .Hug, gap: 8.0, style: bg_card }) { mut v =>
                     v.row("sql_actions", ui.Box { w: .Fill, h: .Hug, gap: 8.0, align: .Center }) { mut v =>
-                        v.text("sql_lbl", "SQL EDITOR", txt_section)
+                        v.text("sql_lbl", "SQL EDITOR (${s.sql_lines.len()}L)", txt_section)
                         if s.sql_risk is .Destructive(_) {
                             pill_btn(mut v, "confirm_run_btn", "⚠ Confirm & Run", btn_danger, txt_on_dark, Msg.ForceRunQuery)
                         } else {
-                            pill_btn(mut v, "run_btn", "▶ Run", btn_primary, txt_on_dark, Msg.RunQuery)
+                            pill_btn(mut v, "run_btn", "▶ Run (⌘↵)", btn_primary, txt_on_dark, Msg.RunQuery)
                         }
+                        let last_ix = if s.sql_lines.len() > 0 { s.sql_lines.len() - 1 } else { 0 }
+                        pill_btn(mut v, "add_line_btn", "+ Line", btn_secondary, txt_ink, Msg.InsertSqlLineAfter(last_ix))
+                        pill_btn(mut v, "fmt_sql_btn", "Format SQL", btn_secondary, txt_ink, Msg.FormatSql)
                         pill_btn(mut v, "p_ver", "Version", btn_secondary, txt_ink, Msg.PresetVersion)
                         pill_btn(mut v, "p_tbl", "Schemas", btn_secondary, txt_ink, Msg.PresetTables)
                         pill_btn(mut v, "p_act", "Activity", btn_secondary, txt_ink, Msg.PresetActivity)
                     }
-                    v.field("sql_input", "SELECT * FROM ...", s.sql, ui.FieldSpec { w: .Fill, h: .Fixed { pt: 40.0 }, style: bg_field }, { move val => Msg.SetSql(move val) })
+                    v.scroll("sql_lines_scroll", ui.Box { w: .Fill, h: .Hug, max_h: 176.0, gap: 3.0 }) { mut v =>
+                        for l_ix in 0..s.sql_lines.len() {
+                            let .Some(line_txt) = s.sql_lines.get_view(l_ix) else { continue }
+                            v.row("sql_lr_$l_ix", ui.Box { w: .Fill, h: .Hug, gap: 6.0, align: .Center }) { mut v =>
+                                v.col("sql_ln_$l_ix", ui.Box { w: .Fixed { pt: 26.0 }, h: .Hug, align: .End }) { mut v =>
+                                    v.text("sql_lnt_$l_ix", "${l_ix + 1}", txt_muted)
+                                }
+                                v.field("sql_line_$l_ix", if l_ix == 0 { "SELECT * FROM ..." } else { "" }, line_txt, ui.FieldSpec { w: .Fill, h: .Fixed { pt: 30.0 }, style: bg_field }, { move val => Msg.SetSqlLine(l_ix, move val) })
+                                v.key(.Enter, ui.Mods {}, Msg.InsertSqlLineAfter(l_ix))
+                                v.key(.Enter, ui.Mods { cmd: true }, Msg.RunQuery)
+                                if l_ix > 0 {
+                                    v.key(.Up, ui.Mods {}, Msg.FocusSqlLine(l_ix - 1))
+                                }
+                                if l_ix + 1 < s.sql_lines.len() {
+                                    v.key(.Down, ui.Mods {}, Msg.FocusSqlLine(l_ix + 1))
+                                }
+                                v.key(.Tab, ui.Mods {}, Msg.FocusTarget("url"))
+                                if s.sql_lines.len() > 1 {
+                                    pill_btn(mut v, "sql_del_$l_ix", "×", btn_secondary, txt_muted, Msg.RemoveSqlLine(l_ix))
+                                }
+                            }
+                        }
+                    }
                 }
 
                 // Destructive / Mutating SQL Guardrail Banner
@@ -1109,8 +1215,9 @@ fn render_preview_bgra(raw_path: str, mode: str) -> u8 needs { ui.WindowHost, st
             onboarded: true,
             url: "postgres://rag_user@localhost:5432/rag_platform?sslmode=prefer",
             prompt: "Delete all stale chunks older than 30 days",
-            sql: "DELETE FROM public.document_chunks WHERE created_at < now() - interval '30 days';",
-            sql_risk: analyze_sql_safety("DELETE FROM public.document_chunks WHERE created_at < now() - interval '30 days';"),
+            sql: "DELETE FROM public.document_chunks\nWHERE created_at < now() - interval '30 days';",
+            sql_lines: ["DELETE FROM public.document_chunks", "WHERE created_at < now() - interval '30 days';"],
+            sql_risk: analyze_sql_safety("DELETE FROM public.document_chunks\nWHERE created_at < now() - interval '30 days';"),
             status: "Blocked auto-run: review destructive/mutating SQL warning below",
             rag_status: "RAG: 4 vectorized · matched 2",
             connected: true,
