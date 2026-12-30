@@ -414,7 +414,7 @@ pub fn on_msg(mut s: AppState, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         }
         .FocusTarget(name) => {
             if name == "url" {
-                cmds.focus(ui.key("root").child("navbar").child("url"))
+                cmds.focus(ui.key("root").child("conn_bar").child("url"))
             } else if name == "nl" {
                 cmds.focus(ui.key("root").child("body").child("workspace").child("ai_card").child("ai_row").child("nl_input"))
             } else if name == "sql0" {
@@ -995,10 +995,10 @@ pub fn draw(s: AppState, mut v: ui.View<Msg>) {
         return
     }
 
-    // Main workspace
+    // Main workspace (3-tier UX hierarchy: Global Bar -> Connection Bar -> Explorer + Workspace)
     v.col("root", ui.Box { w: .Fill, h: .Fill, style: bg_root }) { mut v =>
-        // Top architectural bar (symbolic icons, minimal text labels)
-        v.row("navbar", ui.Box { w: .Fill, h: .Hug, gap: 8.0, align: .Center, style: bg_nav }) { mut v =>
+        // Tier 1: Global App Header (Brand + Global LLM Management + App Setup)
+        v.row("global_bar", ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween, align: .Center, style: bg_nav }) { mut v =>
             v.row("brand_tag", ui.Box { w: .Hug, h: .Hug, gap: 0.0 }) { mut v =>
                 v.row("bt_n", ui.Box { w: .Hug, h: .Hug, style: tag_num }) { mut v =>
                     sym_icon(mut v, "bt_ic", "cylinder.split.1x2", 14.0, txt_ink)
@@ -1007,6 +1007,46 @@ pub fn draw(s: AppState, mut v: ui.View<Msg>) {
                     v.text("bt_l_t", "pgblood", txt_ink)
                 }
             }
+            v.row("global_actions", ui.Box { w: .Hug, h: .Hug, gap: 8.0, align: .Center }) { mut v =>
+                let llm_st = if s.show_llm_config { btn_iris } else { btn_secondary }
+                let llm_txt = if s.show_llm_config { txt_iris } else { txt_ink }
+                icon_pill_btn(mut v, "llm_cfg_btn", "cpu", "LLM: ${s.llm.model}", llm_st, llm_txt, llm_txt, Msg.ToggleLlmConfig)
+                icon_pill_btn(mut v, "onboard_btn", "slider.horizontal.3", "Setup", btn_secondary, txt_ink, txt_ink, Msg.OpenOnboarding)
+            }
+        }
+
+        // Collapsible Global LLM Management Drawer (sits directly under Global Header)
+        if s.show_llm_config {
+            v.col("llm_card", ui.Box { w: .Fill, h: .Hug, gap: 8.0, style: bg_ai_card }) { mut v =>
+                v.text("llm_hdr", "GLOBAL LLM PROVIDER (OPENAI-COMPATIBLE / OLLAMA / LM STUDIO)", txt_iris)
+                v.row("llm_fields", ui.Box { w: .Fill, h: .Hug, gap: 8.0, align: .Center }) { mut v =>
+                    v.field("llm_ep", "Endpoint URL", s.llm.endpoint, ui.FieldSpec { w: .Fill, h: .Fixed { pt: 36.0 }, style: bg_field }, { move val => Msg.SetLlmEndpoint(move val) })
+                    v.field("llm_mod", "Model (e.g. gpt-4o-mini)", s.llm.model, ui.FieldSpec { w: .Fixed { pt: 220.0 }, h: .Fixed { pt: 36.0 }, style: bg_field }, { move val => Msg.SetLlmModel(move val) })
+                    if s.editing_api_key || s.show_api_key {
+                        v.field("llm_key", "API Key (optional)", s.llm.api_key, ui.FieldSpec { w: .Fixed { pt: 210.0 }, h: .Fixed { pt: 36.0 }, style: bg_field }, { move val => Msg.SetLlmKey(move val) })
+                        pill_btn(mut v, "llm_key_done", "Hide", btn_secondary, txt_ink, Msg.ToggleEditApiKey)
+                    } else {
+                        v.row("llm_key_mask", ui.Box { w: .Fixed { pt: 170.0 }, h: .Fixed { pt: 36.0 }, align: .Center, style: bg_field }) { mut v =>
+                            v.text("llm_key_dots", mask_secret(s.llm.api_key), txt_muted)
+                        }
+                        pill_btn(mut v, "llm_key_edit", "Edit Key", btn_secondary, txt_ink, Msg.ToggleEditApiKey)
+                    }
+                }
+            }
+        }
+
+        // Tier 2: Single-Line Connection Header (all actions for the active DB connection)
+        let bg_conn_bar = v.style(ui.Style {
+            bg: .Some(ui.Color.from_rgb(0xFFFFFF, 1.0)),
+            pad: ui.Insets.xy(16.0, 8.0),
+            border_w: 1.0,
+            border: .Some(ui.Color.from_rgb(0xCFD5CA, 1.0)),
+        })
+        v.row("conn_bar", ui.Box { w: .Fill, h: .Hug, gap: 8.0, align: .Center, style: bg_conn_bar }) { mut v =>
+            v.row("status_pill", ui.Box { w: .Hug, h: .Hug, gap: 5.0, align: .Center, style: if s.connected { badge_mint } else { badge_off } }) { mut v =>
+                sym_icon(mut v, "status_ic", if s.connected { "checkmark.circle.fill" } else { "circle.dotted" }, 12.0, if s.connected { txt_mint } else { txt_muted })
+                v.text("status_lbl", if s.connected { "Live" } else { "Offline" }, if s.connected { txt_mint } else { txt_muted })
+            }
             v.field("url", "postgres://user:pass@host:5432/db", s.url, ui.FieldSpec { w: .Fill, h: .Fixed { pt: 34.0 }, style: bg_field }, { move val => Msg.SetUrl(move val) })
             v.key(.Tab, ui.Mods {}, Msg.FocusTarget("nl"))
             let conn_sym = if s.connected { "bolt.slash.fill" } else { "bolt.fill" }
@@ -1014,23 +1054,15 @@ pub fn draw(s: AppState, mut v: ui.View<Msg>) {
             let conn_st = if s.connected { btn_secondary } else { btn_primary }
             let conn_txt = if s.connected { txt_ink } else { txt_on_dark }
             icon_pill_btn(mut v, "conn_btn", conn_sym, conn_lbl, conn_st, conn_txt, conn_txt, Msg.ConnectOrDisconnect)
-            let llm_st = if s.show_llm_config { btn_iris } else { btn_secondary }
-            let llm_txt = if s.show_llm_config { txt_iris } else { txt_ink }
-            icon_pill_btn(mut v, "llm_cfg_btn", "cpu", "LLM", llm_st, llm_txt, llm_txt, Msg.ToggleLlmConfig)
+            icon_pill_btn(mut v, "reindex_btn", "arrow.triangle.2.circlepath", "Re-index", btn_secondary, txt_ink, txt_ink, Msg.ReindexRag)
             let er_sym = if s.show_er { "terminal" } else { "point.3.connected.trianglepath.dotted" }
             let er_lbl = if s.show_er { "Query" } else { "ER" }
             let er_st = if s.show_er { btn_sky } else { btn_secondary }
             let er_txt = if s.show_er { txt_sky } else { txt_ink }
             icon_pill_btn(mut v, "er_btn", er_sym, er_lbl, er_st, er_txt, er_txt, Msg.ToggleErView)
-            icon_pill_btn(mut v, "reindex_btn", "arrow.triangle.2.circlepath", "Re-index", btn_secondary, txt_ink, txt_ink, Msg.ReindexRag)
-            icon_btn(mut v, "onboard_btn", "slider.horizontal.3", btn_secondary, txt_ink, Msg.OpenOnboarding)
             v.row("rag_pill", ui.Box { w: .Hug, h: .Hug, gap: 5.0, align: .Center, style: badge_iris }) { mut v =>
                 sym_icon(mut v, "rag_ic", "sparkles", 12.0, txt_iris)
                 v.text("rag_badge", "RAG ${s.tables.len()}", txt_iris)
-            }
-            v.row("status_pill", ui.Box { w: .Hug, h: .Hug, gap: 5.0, align: .Center, style: if s.connected { badge_mint } else { badge_off } }) { mut v =>
-                sym_icon(mut v, "status_ic", if s.connected { "checkmark.circle.fill" } else { "circle.dotted" }, 12.0, if s.connected { txt_mint } else { txt_muted })
-                v.text("status_lbl", if s.connected { "Live" } else { "Offline" }, if s.connected { txt_mint } else { txt_muted })
             }
         }
 
@@ -1243,26 +1275,6 @@ pub fn draw(s: AppState, mut v: ui.View<Msg>) {
                                     v.text("h_sql_$h_ix", he.sql, txt_cell)
                                     v.text("h_meta_$h_ix", "${he.command_tag} · ${he.row_count}r · ${he.elapsed_ms}ms", txt_muted)
                                 }
-                            }
-                        }
-                    }
-                }
-
-                // Optional collapsible LLM Configuration card (with masked API Key)
-                if s.show_llm_config {
-                    v.col("llm_card", ui.Box { w: .Fill, h: .Hug, gap: 8.0, style: bg_ai_card }) { mut v =>
-                        v.text("llm_hdr", "LLM PROVIDER (OPENAI-COMPATIBLE / OLLAMA / LM STUDIO)", txt_iris)
-                        v.row("llm_fields", ui.Box { w: .Fill, h: .Hug, gap: 8.0, align: .Center }) { mut v =>
-                            v.field("llm_ep", "Endpoint URL", s.llm.endpoint, ui.FieldSpec { w: .Fill, h: .Fixed { pt: 36.0 }, style: bg_field }, { move val => Msg.SetLlmEndpoint(move val) })
-                            v.field("llm_mod", "Model (e.g. gpt-4o-mini)", s.llm.model, ui.FieldSpec { w: .Fixed { pt: 200.0 }, h: .Fixed { pt: 36.0 }, style: bg_field }, { move val => Msg.SetLlmModel(move val) })
-                            if s.editing_api_key || s.show_api_key {
-                                v.field("llm_key", "API Key (optional)", s.llm.api_key, ui.FieldSpec { w: .Fixed { pt: 210.0 }, h: .Fixed { pt: 36.0 }, style: bg_field }, { move val => Msg.SetLlmKey(move val) })
-                                pill_btn(mut v, "llm_key_done", "Hide", btn_secondary, txt_ink, Msg.ToggleEditApiKey)
-                            } else {
-                                v.row("llm_key_mask", ui.Box { w: .Fixed { pt: 170.0 }, h: .Fixed { pt: 36.0 }, align: .Center, style: bg_field }) { mut v =>
-                                    v.text("llm_key_dots", mask_secret(s.llm.api_key), txt_muted)
-                                }
-                                pill_btn(mut v, "llm_key_edit", "Edit Key", btn_secondary, txt_ink, Msg.ToggleEditApiKey)
                             }
                         }
                     }
