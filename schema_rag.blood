@@ -1,0 +1,265 @@
+namespace pgblood
+
+pub struct ColumnInfo {
+    pub name: str
+    pub data_type: str
+}
+
+pub struct RichTableInfo {
+    pub schema: str
+    pub name: str
+    pub row_estimate: i64
+    pub columns: Vec<ColumnInfo>
+    pub doc_text: str
+}
+
+pub struct SchemaVecEntry {
+    pub table: RichTableInfo
+    pub vec: Vec<f32>
+}
+
+pub struct SchemaVectorIndex {
+    pub entries: Vec<SchemaVecEntry> = []
+}
+
+@derive(Eq, Show)
+pub enum SqlRisk {
+    Safe
+    Mutating(str)
+    Destructive(str)
+}
+
+const EMBED_DIM: u64 = 128
+
+@overflow(wrap)
+fn fnv1a_bytes(bytes: [u8]) -> u64 {
+    let h: u64 = 14695981039346656037
+    for i in 0..bytes.len() {
+        h = h ^ bytes[i].to_u64()
+        h = h * 1099511628211
+    }
+    h
+}
+
+fn add_feature(mut vec: Vec<f32>, feat: [u8], weight: f32) {
+    let h = fnv1a_bytes(feat)
+    let ix = h % EMBED_DIM
+    vec[ix] = vec[ix] + weight
+}
+
+pub fn embed_text(text: str) -> Vec<f32> {
+    let vec = Vec.filled<f32>(EMBED_DIM, 0.0)
+    let lower = std.text.ascii_lower_str(text)
+    let b = std.bytes.of_str(lower)
+    let n = b.len()
+
+    // Token features (split on non-alphanumeric)
+    let tok_start: u64 = 0
+    let in_tok = false
+    for i in 0..n {
+        let ch = b[i]
+        let is_alnum = (ch >= 97u8 && ch <= 122u8) || (ch >= 48u8 && ch <= 57u8)
+        if is_alnum {
+            if !in_tok {
+                tok_start = i
+                in_tok = true
+            }
+        } else if in_tok {
+            add_feature(mut vec, b.view_of()[tok_start..i], 2.0)
+            in_tok = false
+        }
+    }
+    if in_tok && tok_start < n {
+        add_feature(mut vec, b.view_of()[tok_start..n], 2.0)
+    }
+
+    // Character trigram features for fuzzy/partial column & table matching
+    if n >= 3 {
+        for i in 0..(n - 2) {
+            add_feature(mut vec, b.view_of()[i..(i + 3)], 1.0)
+        }
+    }
+
+    // L2 normalize
+    let norm_sq: f32 = 0.0
+    for i in 0..EMBED_DIM {
+        norm_sq += vec[i] * vec[i]
+    }
+    if norm_sq > 0.000001 {
+        let inv = 1.0 / std.f32.sqrt(norm_sq)
+        for i in 0..EMBED_DIM {
+            vec[i] = vec[i] * inv
+        }
+    }
+    vec
+}
+
+pub fn cosine_sim(a: [f32], b: [f32]) -> f32 {
+    let n = if a.len() < b.len() { a.len() } else { b.len() }
+    let dot: f32 = 0.0
+    for i in 0..n {
+        dot += a[i] * b[i]
+    }
+    dot
+}
+
+pub fn build_table_doc(schema: str, name: str, row_est: i64, cols: [ColumnInfo]) -> str {
+    let out = "table $schema.$name (~$row_est rows) columns: "
+    for i in 0..cols.len() {
+        if i > 0 {
+            out.push(", ")
+        }
+        out.push("${cols[i].name} (${cols[i].data_type})")
+    }
+    out
+}
+
+pub fn index_schema(tables: [RichTableInfo]) -> SchemaVectorIndex {
+    let entries: Vec<SchemaVecEntry> = Vec.with_capacity(tables.len())
+    for i in 0..tables.len() {
+        let t = tables[i]
+        let v = embed_text(t.doc_text)
+        entries.push(SchemaVecEntry {
+            table: RichTableInfo {
+                schema: t.schema.clone(),
+                name: t.name.clone(),
+                row_estimate: t.row_estimate,
+                columns: t.columns.clone(),
+                doc_text: t.doc_text.clone(),
+            },
+            vec: move v,
+        })
+    }
+    SchemaVectorIndex { entries: move entries }
+}
+
+pub fn search_schema(idx: SchemaVectorIndex, query: str, top_k: u64) -> Vec<(str, f32)> {
+    if idx.entries.is_empty() {
+        return []
+    }
+    let q_vec = embed_text(query)
+    let scored: Vec<(u64, f32)> = Vec.with_capacity(idx.entries.len())
+    for i in 0..idx.entries.len() {
+        let .Some(e) = idx.entries.get_view(i) else { continue }
+        let sim = cosine_sim(q_vec.view_of(), e.vec.view_of())
+        scored.push((i, sim))
+    }
+
+    // Simple selection of top_k highest similarity entries
+    let k = if top_k < scored.len() { top_k } else { scored.len() }
+    let out: Vec<(str, f32)> = Vec.with_capacity(k)
+    let used = Vec.filled<bool>(scored.len(), false)
+    for _step in 0..k {
+        let best_ix: u64 = 0
+        let best_sim: f32 = -1.0
+        let found = false
+        for i in 0..scored.len() {
+            if !used[i] && scored[i].1 > best_sim {
+                best_sim = scored[i].1
+                best_ix = i
+                found = true
+            }
+        }
+        if !found {
+            break
+        }
+        used[best_ix] = true
+        let entry_ix = scored[best_ix].0
+        let .Some(e) = idx.entries.get_view(entry_ix) else { continue }
+        out.push((e.table.doc_text.clone(), best_sim))
+    }
+    out
+}
+
+pub fn build_rag_prompt_context(idx: SchemaVectorIndex, query: str, top_k: u64) -> (str, str) {
+    let hits = search_schema(idx, query, top_k)
+    if hits.is_empty() {
+        return ("No schema vectors indexed yet.", "RAG: 0 tables matched")
+    }
+    let ctx = "Relevant PostgreSQL schema (retrieved via vector similarity):\n"
+    let summary = "RAG matched ${hits.len()} tables"
+    for i in 0..hits.len() {
+        ctx.push("- ${hits[i].0}\n")
+    }
+    (ctx, summary)
+}
+
+fn contains_word(padded: str, word: str) -> bool {
+    padded.contains(" $word ") || padded.contains(" $word;") || padded.contains(" $word(") || padded.contains("\n$word ")
+}
+
+pub fn analyze_sql_safety(sql: str) -> SqlRisk {
+    let lower = std.text.ascii_lower_str(sql.trim())
+    if lower.is_empty() {
+        return .Safe
+    }
+    let padded = " $lower "
+
+    if contains_word(padded, "drop") {
+        return .Destructive("Warning: DROP detected — this permanently removes database objects and data!")
+    }
+    if contains_word(padded, "truncate") {
+        return .Destructive("Warning: TRUNCATE detected — this immediately deletes all rows in the target table!")
+    }
+    if contains_word(padded, "delete") {
+        if !contains_word(padded, "where") {
+            return .Destructive("Warning: DELETE without WHERE — this will delete EVERY row in the table!")
+        }
+        return .Destructive("Warning: DELETE detected — this query will delete matching rows from the table.")
+    }
+    if contains_word(padded, "update") {
+        if !contains_word(padded, "where") {
+            return .Destructive("Warning: UPDATE without WHERE — this will modify EVERY row in the table!")
+        }
+        return .Mutating("Notice: UPDATE detected — this query will modify existing table rows.")
+    }
+    if contains_word(padded, "alter") {
+        return .Mutating("Notice: ALTER detected — this query modifies table/schema structure.")
+    }
+    if contains_word(padded, "insert") {
+        return .Mutating("Notice: INSERT detected — this query adds new rows to a table.")
+    }
+    .Safe
+}
+
+test "vector schema RAG ranks matching table first" {
+    let t1_cols: Vec<ColumnInfo> = [
+        ColumnInfo { name: "id", data_type: "bigint" },
+        ColumnInfo { name: "embedding", data_type: "vector(1536)" },
+        ColumnInfo { name: "chunk_text", data_type: "text" },
+    ]
+    let t2_cols: Vec<ColumnInfo> = [
+        ColumnInfo { name: "id", data_type: "bigint" },
+        ColumnInfo { name: "email", data_type: "text" },
+        ColumnInfo { name: "created_at", data_type: "timestamptz" },
+    ]
+    let tables: Vec<RichTableInfo> = [
+        RichTableInfo {
+            schema: "public",
+            name: "users",
+            row_estimate: 50,
+            columns: move t2_cols,
+            doc_text: build_table_doc("public", "users", 50, t2_cols.view_of()),
+        },
+        RichTableInfo {
+            schema: "public",
+            name: "document_chunks",
+            row_estimate: 48310,
+            columns: move t1_cols,
+            doc_text: build_table_doc("public", "document_chunks", 48310, t1_cols.view_of()),
+        },
+    ]
+    let idx = index_schema(tables.view_of())
+    let hits = search_schema(idx, "find embedding chunks text", 2)
+    assert hits.len() == 2
+    assert hits[0].0.contains("document_chunks")
+}
+
+test "analyze_sql_safety flags DELETE, UPDATE without WHERE, and DROP" {
+    assert analyze_sql_safety("SELECT * FROM public.documents LIMIT 10;") is .Safe
+    assert analyze_sql_safety("DELETE FROM public.documents WHERE id = 1;") is .Destructive(_)
+    assert analyze_sql_safety("DELETE FROM public.documents;") is .Destructive(_)
+    assert analyze_sql_safety("UPDATE public.documents SET title = 'x';") is .Destructive(_)
+    assert analyze_sql_safety("UPDATE public.documents SET title = 'x' WHERE id = 1;") is .Mutating(_)
+    assert analyze_sql_safety("DROP TABLE public.documents;") is .Destructive(_)
+}

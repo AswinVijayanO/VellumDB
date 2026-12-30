@@ -1,0 +1,150 @@
+namespace pgblood
+
+pub struct LlmConfig {
+    pub endpoint: str = "http://localhost:11434/v1/chat/completions"
+    pub model: str = "qwen2.5-coder:7b"
+    pub api_key: str = ""
+}
+
+@derive(Eq, Show)
+pub enum LlmError {
+    EmptyPrompt
+    Http(str)
+    Status(u16, str)
+    Decode(str)
+    EmptyReply
+}
+
+@derive(std.Json)
+pub struct ChatMsg {
+    pub role: str
+    pub content: str
+}
+
+@derive(std.Json)
+pub struct ChatReq {
+    pub model: str
+    pub messages: Vec<ChatMsg>
+    pub temperature: f64 = 0.0
+}
+
+@derive(std.Json)
+pub struct ChatChoice {
+    pub message: ChatMsg
+}
+
+@derive(std.Json)
+pub struct ChatResp {
+    pub choices: Vec<ChatChoice>
+}
+
+pub fn format_llm_error(err: LlmError) -> str {
+    match err {
+        .EmptyPrompt => "Enter a natural-language question first"
+        .Http(m) => "HTTP error: $m"
+        .Status(code, body) => "LLM HTTP $code: $body"
+        .Decode(m) => "Invalid LLM JSON: $m"
+        .EmptyReply => "LLM returned no choices"
+    }
+}
+
+pub fn extract_sql_from_reply(raw: str) -> str {
+    let s = raw.trim()
+    let body = if s.starts_with("```sql") {
+        s[6..s.len()]
+    } else if s.starts_with("```") {
+        s[3..s.len()]
+    } else {
+        s[0..s.len()]
+    }
+    let trimmed = body.trim()
+    if trimmed.ends_with("```") && trimmed.len() >= 3 {
+        return trimmed[0..(trimmed.len() - 3)].trim()
+    }
+    trimmed
+}
+
+pub fn normalize_chat_endpoint(endpoint: str) -> str {
+    let t = endpoint.trim()
+    let ep = if t.ends_with("/") && t.len() > 1 {
+        t[0..(t.len() - 1)]
+    } else {
+        t[0..t.len()]
+    }
+    if ep.ends_with("/chat/completions") || ep.ends_with("/completions") {
+        return ep.clone()
+    }
+    if ep.ends_with("/v1") {
+        return "$ep/chat/completions"
+    }
+    "$ep/v1/chat/completions"
+}
+
+pub fn nl_to_sql(cfg: LlmConfig, prompt: str, schema_ctx: str) -> str needs { http.Client } fails { LlmError } {
+    let clean_prompt = prompt.trim()
+    if clean_prompt.is_empty() {
+        fail .EmptyPrompt
+    }
+
+    let sys_prompt = "You are a PostgreSQL SQL expert. Return ONLY a single valid PostgreSQL query with no markdown fences and no explanation.\n$schema_ctx"
+    let msgs: Vec<ChatMsg> = [
+        ChatMsg { role: "system", content: sys_prompt },
+        ChatMsg { role: "user", content: clean_prompt },
+    ]
+    let req = ChatReq {
+        model: cfg.model.clone(),
+        messages: move msgs,
+        temperature: 0.0,
+    }
+    let payload = std.json.encode(req)
+    let bearer: Option<str> = if cfg.api_key.trim().is_empty() {
+        Option.None
+    } else {
+        .Some(cfg.api_key.trim())
+    }
+    let opts = http.RequestOptions {
+        bearer: bearer,
+    }
+
+    let url = normalize_chat_endpoint(cfg.endpoint)
+    let resp = http.Client.post(url, .Json { data: payload }, opts) catch {
+        e => fail .Http(std.text.show(e))
+    }
+
+    let body_text = std.text.from_utf8_slice(resp.body.view_of()) catch {
+        std.Malformed { .. } => "<non-utf8 body>"
+    }
+
+    if resp.status < 200u16 || resp.status >= 300u16 {
+        fail .Status(resp.status, body_text)
+    }
+
+    let parsed = std.json.decode<ChatResp>(body_text) catch {
+        std.json.Bad { .. } => fail .Decode(body_text)
+    }
+
+    if parsed.choices.is_empty() {
+        fail .EmptyReply
+    }
+    let .Some(first) = parsed.choices.get_view(0) else {
+        fail .EmptyReply
+    }
+    let sql = extract_sql_from_reply(first.message.content)
+    if sql.is_empty() {
+        fail .EmptyReply
+    }
+    sql
+}
+
+test "normalize_chat_endpoint handles base URLs cleanly" {
+    assert normalize_chat_endpoint("http://localhost:1235/v1") == "http://localhost:1235/v1/chat/completions"
+    assert normalize_chat_endpoint("http://localhost:1235/v1/") == "http://localhost:1235/v1/chat/completions"
+    assert normalize_chat_endpoint("http://localhost:1235") == "http://localhost:1235/v1/chat/completions"
+    assert normalize_chat_endpoint("http://localhost:11434/v1/chat/completions") == "http://localhost:11434/v1/chat/completions"
+}
+
+test "extract_sql_from_reply strips markdown fences" {
+    let fenced = "```sql\nSELECT count(*) FROM public.embeddings;\n```"
+    assert extract_sql_from_reply(fenced) == "SELECT count(*) FROM public.embeddings;"
+    assert extract_sql_from_reply("  SELECT 1;  ") == "SELECT 1;"
+}

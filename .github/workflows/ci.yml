@@ -1,0 +1,40 @@
+name: Build & Test pgblood
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+  workflow_dispatch:
+
+jobs:
+  build-macos-arm64:
+    runs-on: macos-15
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Blood toolchain
+        run: |
+          curl -fsSL https://blood-lang.org/install.sh | sh
+          echo "$HOME/.blood/bin" >> $GITHUB_PATH
+
+      - name: Verify toolchain
+        run: blood --version
+
+      - name: Check, Test, and Lint
+        run: |
+          blood check
+          blood test
+          blood lint
+
+      - name: Build native macOS arm64 binary
+        run: |
+          blood build -o pgblood
+          tar -czf pgblood-macos-arm64.tar.gz pgblood
+
+      - name: Upload build artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: pgblood-macos-arm64
+          path: pgblood-macos-arm64.tar.gz

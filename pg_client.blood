@@ -1,0 +1,213 @@
+namespace pgblood
+
+pub struct TableInfo {
+    pub schema: str
+    pub name: str
+    pub row_estimate: i64
+}
+
+pub struct GridData {
+    pub columns: Vec<str>
+    pub rows: Vec<Vec<str>>
+    pub row_count: u64
+    pub elapsed_ms: u64
+    pub command_tag: str
+}
+
+pub fn format_cell(cell: Option<Vec<u8>>) -> str {
+    let .Some(bytes) = cell else { return "NULL" }
+    std.text.from_utf8_slice(bytes.view_of()) catch {
+        std.Malformed { .. } => "<binary ${bytes.len()}B>"
+    }
+}
+
+pub fn format_pg_error(err: pg.Error) -> str {
+    match err {
+        .Config(m) => "Config error: $m"
+        .Io(m) => "IO error: $m"
+        .Protocol(m) => "Protocol error: $m"
+        .Auth(m) => "Auth error: $m"
+        .Tls(m) => "TLS error: $m"
+        .Server(se) => std.text.show(se)
+        .Codec(m) => "Codec error: $m"
+        .Closed => "Connection closed"
+        .Unsupported(m) => "Unsupported: $m"
+    }
+}
+
+pub fn build_preview_sql(schema: str, table: str, limit: u64) -> str fails { pg.Error } {
+    let q_schema = pg.quote_ident(schema)?
+    let q_table = pg.quote_ident(table)?
+    "SELECT * FROM $q_schema.$q_table LIMIT $limit;"
+}
+
+pub fn connect_url(url: str) -> pg.Conn needs { std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, crypto.Crypto, tls.Tls } fails { pg.Error } {
+    let cfg = pg.Config.from_url(url)?
+    pg.connect(cfg)?
+}
+
+pub fn fetch_tables(mut conn: pg.Conn) -> Vec<TableInfo> needs { std.sys.Net, std.sys.Poll, tls.Tls } fails { pg.Error } {
+    let sql = "SELECT n.nspname, c.relname, c.reltuples::bigint FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace WHERE c.relkind IN ('r', 'p', 'v', 'm') AND n.nspname NOT IN ('pg_catalog', 'information_schema') ORDER BY n.nspname, c.relname LIMIT 500;"
+    let results = conn.simple_query(sql)?
+    let tables: Vec<TableInfo> = []
+    if results.is_empty() {
+        return tables
+    }
+    let res = results.get_view(0)
+    let .Some(first) = res else { return tables }
+    for r_ix in 0..first.rows.len() {
+        let row = first.rows.get_view(r_ix)
+        let .Some(cols) = row else { continue }
+        if cols.len() < 3 {
+            continue
+        }
+        let schema_s = format_cell(cols.get_cloned(0) ?? Option.None)
+        let name_s = format_cell(cols.get_cloned(1) ?? Option.None)
+        let est_s = format_cell(cols.get_cloned(2) ?? Option.None)
+        let est = std.num.parse_i64(est_s) catch {
+            std.Malformed { .. } => 0
+            std.Overflow { .. } => 0
+        }
+        tables.push(TableInfo {
+            schema: schema_s,
+            name: name_s,
+            row_estimate: est,
+        })
+    }
+    tables
+}
+
+pub fn fetch_rich_schema(mut conn: pg.Conn) -> Vec<RichTableInfo> needs { std.sys.Net, std.sys.Poll, tls.Tls } fails { pg.Error } {
+    let sql = "SELECT n.nspname, c.relname, c.reltuples::bigint, a.attname, pg_catalog.format_type(a.atttypid, a.atttypmod) FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace LEFT JOIN pg_catalog.pg_attribute a ON a.attrelid = c.oid AND a.attnum > 0 AND NOT a.attisdropped WHERE c.relkind IN ('r', 'p', 'v', 'm') AND n.nspname NOT IN ('pg_catalog', 'information_schema') ORDER BY n.nspname, c.relname, a.attnum LIMIT 4000;"
+    let results = conn.simple_query(sql)?
+    let out: Vec<RichTableInfo> = []
+    if results.is_empty() {
+        return out
+    }
+    let .Some(res) = results.get_view(0) else { return out }
+
+    let cur_schema = ""
+    let cur_name = ""
+    let cur_est: i64 = 0
+    let cur_cols: Vec<ColumnInfo> = []
+    let has_cur = false
+
+    for r_ix in 0..res.rows.len() {
+        let .Some(cols) = res.rows.get_view(r_ix) else { continue }
+        if cols.len() < 5 {
+            continue
+        }
+        let sc = format_cell(cols.get_cloned(0) ?? Option.None)
+        let tb = format_cell(cols.get_cloned(1) ?? Option.None)
+        let est_s = format_cell(cols.get_cloned(2) ?? Option.None)
+        let est = std.num.parse_i64(est_s) catch {
+            std.Malformed { .. } => 0
+            std.Overflow { .. } => 0
+        }
+        let col_name = format_cell(cols.get_cloned(3) ?? Option.None)
+        let col_type = format_cell(cols.get_cloned(4) ?? Option.None)
+
+        if has_cur && (sc != cur_schema || tb != cur_name) {
+            let doc = build_table_doc(cur_schema, cur_name, cur_est, cur_cols.view_of())
+            out.push(RichTableInfo {
+                schema: cur_schema.clone(),
+                name: cur_name.clone(),
+                row_estimate: cur_est,
+                columns: move cur_cols,
+                doc_text: doc,
+            })
+            cur_cols = []
+        }
+
+        cur_schema = sc
+        cur_name = tb
+        cur_est = est
+        has_cur = true
+        if col_name != "NULL" {
+            cur_cols.push(ColumnInfo {
+                name: col_name,
+                data_type: col_type,
+            })
+        }
+    }
+
+    if has_cur {
+        let doc = build_table_doc(cur_schema, cur_name, cur_est, cur_cols.view_of())
+        out.push(RichTableInfo {
+            schema: cur_schema,
+            name: cur_name,
+            row_estimate: cur_est,
+            columns: move cur_cols,
+            doc_text: doc,
+        })
+    }
+    out
+}
+
+pub fn run_query(mut conn: pg.Conn, sql: str) -> GridData needs { std.sys.Net, std.sys.Poll, std.sys.Clock, tls.Tls } fails { pg.Error } {
+    let t0 = std.sys.Clock.now()
+    let results = conn.simple_query(sql)?
+    let t1 = std.sys.Clock.now()
+    let elapsed_ms = if t1 >= t0 { (t1 - t0) / 1_000_000 } else { 0 }
+
+    let columns: Vec<str> = []
+    let rows: Vec<Vec<str>> = []
+    if results.is_empty() {
+        return GridData {
+            columns: move columns,
+            rows: move rows,
+            row_count: 0,
+            elapsed_ms: elapsed_ms,
+            command_tag: "OK",
+        }
+    }
+
+    let last_ix = results.len() - 1
+    let .Some(res) = results.get_view(last_ix) else {
+        return GridData {
+            columns: move columns,
+            rows: move rows,
+            row_count: 0,
+            elapsed_ms: elapsed_ms,
+            command_tag: "OK",
+        }
+    }
+
+    for f_ix in 0..res.fields.len() {
+        let .Some(f) = res.fields.get_view(f_ix) else { continue }
+        columns.push(f.name.clone())
+    }
+
+    for r_ix in 0..res.rows.len() {
+        let .Some(raw_row) = res.rows.get_view(r_ix) else { continue }
+        let out_row: Vec<str> = Vec.with_capacity(raw_row.len())
+        for c_ix in 0..raw_row.len() {
+            let cell = raw_row.get_cloned(c_ix) ?? Option.None
+            out_row.push(format_cell(cell))
+        }
+        rows.push(move out_row)
+    }
+
+    let row_count = rows.len()
+    let tag = if res.command_tag.is_empty() { "OK" } else { res.command_tag.clone() }
+    GridData {
+        columns: move columns,
+        rows: move rows,
+        row_count: row_count,
+        elapsed_ms: elapsed_ms,
+        command_tag: tag,
+    }
+}
+
+test "format_cell handles null, utf8, and invalid utf8" {
+    assert format_cell(Option.None) == "NULL"
+    let ok_bytes = std.bytes.of_str("rag_chunks")
+    assert format_cell(.Some(move ok_bytes)) == "rag_chunks"
+    let bad_bytes: Vec<u8> = [0xFFu8, 0xFEu8]
+    assert format_cell(.Some(move bad_bytes)) == "<binary 2B>"
+}
+
+test "build_preview_sql quotes identifiers safely" {
+    let sql = build_preview_sql("public", "embeddings", 200)?
+    assert sql == "SELECT * FROM \"public\".\"embeddings\" LIMIT 200;"
+}

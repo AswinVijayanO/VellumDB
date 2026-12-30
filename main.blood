@@ -1,0 +1,721 @@
+namespace pgblood
+
+pub enum Msg {
+    SetUrl(str)
+    SetSql(str)
+    SetPrompt(str)
+    SetLlmEndpoint(str)
+    SetLlmModel(str)
+    SetLlmKey(str)
+    ToggleLlmConfig
+    OpenOnboarding
+    SkipOnboarding
+    InitializeAndIndex
+    ConnectOrDisconnect
+    RefreshTables
+    SelectTable(u64)
+    RunQuery
+    ForceRunQuery
+    AskAiSql
+    AskAiAndRun
+    PresetVersion
+    PresetTables
+    PresetActivity
+    PrevPage
+    NextPage
+}
+
+@derive(Copy, Eq)
+pub enum PendingOp {
+    None
+    Initialize
+    Connect
+    Disconnect
+    RefreshTables
+    RunQuery
+    AskAi(bool)
+}
+
+pub struct AppState {
+    pub onboarded: bool = false
+    pub url: str = "postgres://postgres:postgres@localhost:5432/postgres?sslmode=prefer"
+    pub sql: str = "SELECT version();"
+    pub sql_risk: SqlRisk = .Safe
+    pub prompt: str = ""
+    pub llm: LlmConfig = LlmConfig {}
+    pub show_llm_config: bool = false
+    pub status: str = "Configure your database & LLM to build the schema vector index"
+    pub rag_status: str = "Schema RAG: Not indexed"
+    pub connected: bool = false
+    pub tables: Vec<TableInfo> = []
+    pub schema_index: SchemaVectorIndex = SchemaVectorIndex {}
+    pub grid: GridData = GridData {
+        columns: [],
+        rows: [],
+        row_count: 0,
+        elapsed_ms: 0,
+        command_tag: "Idle",
+    }
+    pub page: u64 = 0
+    pub page_size: u64 = 100
+    pub pending: PendingOp = .None
+}
+
+fn disconnect(mut s: AppState, mut conn_slot: Option<pg.Conn>) needs { std.sys.Net, std.sys.Poll, tls.Tls } {
+    if std.mem.take(mut conn_slot) is .Some(c) {
+        c.close()
+    }
+    s.connected = false
+    s.tables = []
+    s.schema_index = SchemaVectorIndex {}
+    s.rag_status = "Schema RAG: Not indexed"
+    s.status = "Disconnected"
+}
+
+fn sync_schema_and_rag(mut s: AppState, mut conn: pg.Conn) needs { std.sys.Net, std.sys.Poll, tls.Tls } {
+    let rich_res = try { fetch_rich_schema(mut conn)? }
+    match move rich_res {
+        .Ok(rich_tables) => {
+            let tbls: Vec<TableInfo> = Vec.with_capacity(rich_tables.len())
+            for i in 0..rich_tables.len() {
+                let .Some(rt) = rich_tables.get_view(i) else { continue }
+                tbls.push(TableInfo {
+                    schema: rt.schema.clone(),
+                    name: rt.name.clone(),
+                    row_estimate: rt.row_estimate,
+                })
+            }
+            let idx = index_schema(rich_tables.view_of())
+            let n = tbls.len()
+            s.tables = move tbls
+            s.schema_index = move idx
+            s.rag_status = "Schema RAG: $n tables vectorized"
+            s.status = "Connected · $n tables indexed for RAG"
+        }
+        .Err(e) => {
+            s.status = "Connected, schema RAG index failed: ${format_pg_error(e)}"
+        }
+    }
+}
+
+fn do_connect(mut s: AppState, mut conn_slot: Option<pg.Conn>, finish_onboarding: bool) needs { std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, crypto.Crypto, tls.Tls } {
+    disconnect(mut s, mut conn_slot)
+    let conn_res = try { connect_url(s.url)? }
+    match move conn_res {
+        .Ok(c) => {
+            let conn = move c
+            sync_schema_and_rag(mut s, mut conn)
+            if std.mem.replace(mut conn_slot, .Some(move conn)) is .Some(old) {
+                old.close()
+            }
+            s.connected = true
+            if finish_onboarding {
+                s.onboarded = true
+            }
+        }
+        .Err(e) => {
+            s.connected = false
+            s.status = "Connect failed: ${format_pg_error(e)}"
+        }
+    }
+}
+
+fn do_refresh_tables(mut s: AppState, mut conn_slot: Option<pg.Conn>) needs { std.sys.Net, std.sys.Poll, tls.Tls } {
+    let .Some(conn) = std.mem.take(mut conn_slot) else {
+        s.status = "Not connected"
+        return
+    }
+    sync_schema_and_rag(mut s, mut conn)
+    if std.mem.replace(mut conn_slot, .Some(move conn)) is .Some(old) {
+        old.close()
+    }
+}
+
+fn do_run_query(mut s: AppState, mut conn_slot: Option<pg.Conn>) needs { std.sys.Net, std.sys.Poll, std.sys.Clock, tls.Tls } {
+    let .Some(conn) = std.mem.take(mut conn_slot) else {
+        s.status = "Not connected — tap Connect first"
+        return
+    }
+    let res = try { run_query(mut conn, s.sql)? }
+    match move res {
+        .Ok(g) => {
+            let tag = g.command_tag.clone()
+            let rc = g.row_count
+            let ms = g.elapsed_ms
+            s.grid = move g
+            s.page = 0
+            s.status = "$tag · $rc rows · ${ms}ms"
+        }
+        .Err(e) => {
+            s.status = "Query error: ${format_pg_error(e)}"
+        }
+    }
+    if std.mem.replace(mut conn_slot, .Some(move conn)) is .Some(old) {
+        old.close()
+    }
+}
+
+fn do_ask_ai(mut s: AppState, mut conn_slot: Option<pg.Conn>, run_after: bool) needs { http.Client, std.sys.Net, std.sys.Poll, std.sys.Clock, tls.Tls } {
+    let (rag_ctx, rag_summary) = build_rag_prompt_context(s.schema_index, s.prompt, 5)
+    s.rag_status = rag_summary.clone()
+    let res = try { nl_to_sql(s.llm, s.prompt, rag_ctx)? }
+    match move res {
+        .Ok(generated_sql) => {
+            let risk = analyze_sql_safety(generated_sql)
+            s.sql = move generated_sql
+            s.sql_risk = risk
+            if run_after {
+                if s.sql_risk is .Safe {
+                    do_run_query(mut s, mut conn_slot)
+                } else {
+                    s.status = "Blocked auto-run: review destructive/mutating SQL warning below"
+                }
+            } else {
+                s.status = "AI generated SQL (${s.llm.model}) · $rag_summary"
+            }
+        }
+        .Err(e) => {
+            s.status = "AI error: ${format_llm_error(e)}"
+        }
+    }
+}
+
+pub fn on_msg(mut s: AppState, move msg: Msg, mut _cmds: ui.Cmds<Msg>) {
+    match move msg {
+        .SetUrl(u) => s.url = move u
+        .SetSql(q) => {
+            s.sql_risk = analyze_sql_safety(q)
+            s.sql = move q
+        }
+        .SetPrompt(p) => s.prompt = move p
+        .SetLlmEndpoint(ep) => s.llm.endpoint = move ep
+        .SetLlmModel(m) => s.llm.model = move m
+        .SetLlmKey(k) => s.llm.api_key = move k
+        .ToggleLlmConfig => s.show_llm_config = !s.show_llm_config
+        .OpenOnboarding => s.onboarded = false
+        .SkipOnboarding => {
+            s.onboarded = true
+            s.status = "Workspace ready — connect Postgres when ready"
+        }
+        .InitializeAndIndex => {
+            s.pending = .Initialize
+            s.status = "Connecting & building schema vector index..."
+        }
+        .ConnectOrDisconnect => {
+            if s.connected {
+                s.pending = .Disconnect
+            } else {
+                s.pending = .Connect
+                s.status = "Connecting & indexing schema..."
+            }
+        }
+        .RefreshTables => s.pending = .RefreshTables
+        .SelectTable(ix) => {
+            let .Some(t) = s.tables.get_view(ix) else { return }
+            match try { build_preview_sql(t.schema, t.name, 200)? } {
+                .Ok(q) => {
+                    s.sql_risk = analyze_sql_safety(q)
+                    s.sql = move q
+                    s.pending = .RunQuery
+                }
+                .Err(e) => {
+                    s.status = "Invalid identifier: ${format_pg_error(e)}"
+                }
+            }
+        }
+        .RunQuery => {
+            s.sql_risk = analyze_sql_safety(s.sql)
+            if s.sql_risk is .Destructive(_) {
+                s.status = "Review destructive SQL warning and click 'Confirm & Run' to execute"
+            } else {
+                s.pending = .RunQuery
+            }
+        }
+        .ForceRunQuery => s.pending = .RunQuery
+        .AskAiSql => {
+            s.pending = .AskAi(false)
+            s.status = "Searching schema vectors & asking ${s.llm.model}..."
+        }
+        .AskAiAndRun => {
+            s.pending = .AskAi(true)
+            s.status = "Searching schema vectors & asking ${s.llm.model}..."
+        }
+        .PresetVersion => {
+            s.sql = "SELECT version();"
+            s.sql_risk = .Safe
+            s.pending = .RunQuery
+        }
+        .PresetTables => {
+            s.sql = "SELECT schemaname, tablename, tableowner FROM pg_tables WHERE schemaname NOT IN ('pg_catalog', 'information_schema') ORDER BY schemaname, tablename;"
+            s.sql_risk = .Safe
+            s.pending = .RunQuery
+        }
+        .PresetActivity => {
+            s.sql = "SELECT pid, usename, datname, state, left(query, 80) AS query FROM pg_stat_activity ORDER BY pid;"
+            s.sql_risk = .Safe
+            s.pending = .RunQuery
+        }
+        .PrevPage => {
+            if s.page > 0 {
+                s.page -= 1
+            }
+        }
+        .NextPage => {
+            let next_start = (s.page + 1) * s.page_size
+            if next_start < s.grid.rows.len() {
+                s.page += 1
+            }
+        }
+    }
+}
+
+fn pill_btn<Msg>(mut v: ui.View<Msg>, key: str, label: str, st: ui.StyleId, txt_st: ui.StyleId, move msg: Msg) {
+    v.row(key, ui.Box { w: .Hug, h: .Hug, align: .Center, justify: .Center, style: st }) { mut v =>
+        v.on_click(move msg)
+        v.text("${key}_lbl", label, txt_st)
+    }
+}
+
+pub fn draw(s: AppState, mut v: ui.View<Msg>) {
+    // Native iOS / Apple System Dark palette with Squircle & Liquid Glass styling
+    let bg_root = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(0x000000, 1.0)) })
+    let bg_nav = v.style(ui.Style {
+        bg: .Some(ui.Color.from_rgb(0x161618, 0.94)),
+        pad: ui.Insets.xy(16.0, 12.0),
+        border_w: 1.0,
+        border: .Some(ui.Color.from_rgb(0x2C2C2E, 1.0)),
+        glass: .Surface,
+    })
+    let bg_sidebar = v.style(ui.Style {
+        bg: .Some(ui.Color.from_rgb(0x121214, 1.0)),
+        pad: ui.Insets.all(14.0),
+        border_w: 1.0,
+        border: .Some(ui.Color.from_rgb(0x262629, 1.0)),
+    })
+    let bg_card = v.style(ui.Style {
+        bg: .Some(ui.Color.from_rgb(0x1C1C1E, 1.0)),
+        pad: ui.Insets.all(16.0),
+        radius: 16.0,
+        corners: .Squircle,
+        border_w: 1.0,
+        border: .Some(ui.Color.from_rgb(0x2C2C2E, 1.0)),
+    })
+    let bg_ai_card = v.style(ui.Style {
+        bg: .Some(ui.Color.from_rgb(0x1A1924, 1.0)),
+        pad: ui.Insets.all(14.0),
+        radius: 16.0,
+        corners: .Squircle,
+        border_w: 1.0,
+        border: .Some(ui.Color.from_rgb(0x3A3556, 1.0)),
+    })
+    let bg_warn_red = v.style(ui.Style {
+        bg: .Some(ui.Color.from_rgb(0x321418, 1.0)),
+        pad: ui.Insets.xy(14.0, 10.0),
+        radius: 12.0,
+        corners: .Squircle,
+        border_w: 1.0,
+        border: .Some(ui.Color.from_rgb(0xFF453A, 0.7)),
+    })
+    let bg_warn_amber = v.style(ui.Style {
+        bg: .Some(ui.Color.from_rgb(0x302412, 1.0)),
+        pad: ui.Insets.xy(14.0, 10.0),
+        radius: 12.0,
+        corners: .Squircle,
+        border_w: 1.0,
+        border: .Some(ui.Color.from_rgb(0xFF9F0A, 0.7)),
+    })
+    let bg_field = v.style(ui.Style {
+        bg: .Some(ui.Color.from_rgb(0x2C2C2E, 1.0)),
+        pad: ui.Insets.xy(12.0, 8.0),
+        radius: 12.0,
+        corners: .Squircle,
+        color: .Some(ui.Color.from_rgb(0xFFFFFF, 1.0)),
+    })
+    let bg_hdr = v.style(ui.Style {
+        bg: .Some(ui.Color.from_rgb(0x242426, 1.0)),
+        pad: ui.Insets.xy(12.0, 9.0),
+        radius: 10.0,
+        corners: .Squircle,
+    })
+    let bg_row_even = v.style(ui.Style {
+        bg: .Some(ui.Color.from_rgb(0x1C1C1E, 1.0)),
+        pad: ui.Insets.xy(12.0, 8.0),
+        radius: 8.0,
+        corners: .Squircle,
+    })
+    let bg_row_odd = v.style(ui.Style {
+        bg: .Some(ui.Color.from_rgb(0x232326, 1.0)),
+        pad: ui.Insets.xy(12.0, 8.0),
+        radius: 8.0,
+        corners: .Squircle,
+    })
+
+    // iOS pill button styles
+    let btn_blue = v.style(ui.Style {
+        bg: .Some(ui.Color.from_rgb(0x0A84FF, 1.0)),
+        hover_bg: .Some(ui.Color.from_rgb(0x409CFF, 1.0)),
+        pressed_bg: .Some(ui.Color.from_rgb(0x0070E0, 1.0)),
+        pad: ui.Insets.xy(14.0, 8.0),
+        corners: .Capsule,
+    })
+    let btn_red = v.style(ui.Style {
+        bg: .Some(ui.Color.from_rgb(0xFF453A, 1.0)),
+        hover_bg: .Some(ui.Color.from_rgb(0xFF6961, 1.0)),
+        pressed_bg: .Some(ui.Color.from_rgb(0xD70015, 1.0)),
+        pad: ui.Insets.xy(14.0, 8.0),
+        corners: .Capsule,
+    })
+    let btn_ai = v.style(ui.Style {
+        bg: .Some(ui.Color.from_rgb(0x5E5CE6, 1.0)),
+        hover_bg: .Some(ui.Color.from_rgb(0x7D7AFF, 1.0)),
+        pressed_bg: .Some(ui.Color.from_rgb(0x4B49C8, 1.0)),
+        pad: ui.Insets.xy(14.0, 8.0),
+        corners: .Capsule,
+    })
+    let btn_gray = v.style(ui.Style {
+        bg: .Some(ui.Color.from_rgb(0x2C2C2E, 1.0)),
+        hover_bg: .Some(ui.Color.from_rgb(0x3A3A3C, 1.0)),
+        pressed_bg: .Some(ui.Color.from_rgb(0x242426, 1.0)),
+        pad: ui.Insets.xy(12.0, 7.0),
+        corners: .Capsule,
+    })
+    let btn_tbl = v.style(ui.Style {
+        bg: .Some(ui.Color.from_rgb(0x1C1C1E, 1.0)),
+        hover_bg: .Some(ui.Color.from_rgb(0x2C2C2E, 1.0)),
+        pressed_bg: .Some(ui.Color.from_rgb(0x3A3A3C, 1.0)),
+        pad: ui.Insets.xy(12.0, 9.0),
+        radius: 12.0,
+        corners: .Squircle,
+    })
+    let badge_live = v.style(ui.Style {
+        bg: .Some(ui.Color.from_rgb(0x162E1E, 1.0)),
+        pad: ui.Insets.xy(10.0, 6.0),
+        corners: .Capsule,
+        border_w: 1.0,
+        border: .Some(ui.Color.from_rgb(0x30D158, 0.45)),
+    })
+    let badge_rag = v.style(ui.Style {
+        bg: .Some(ui.Color.from_rgb(0x231E3A, 1.0)),
+        pad: ui.Insets.xy(10.0, 6.0),
+        corners: .Capsule,
+        border_w: 1.0,
+        border: .Some(ui.Color.from_rgb(0xBF5AF2, 0.45)),
+    })
+    let badge_off = v.style(ui.Style {
+        bg: .Some(ui.Color.from_rgb(0x2C2C2E, 1.0)),
+        pad: ui.Insets.xy(10.0, 6.0),
+        corners: .Capsule,
+    })
+
+    // Typography
+    let txt_hero = v.style(ui.Style { color: .Some(ui.Color.from_rgb(0xFFFFFF, 1.0)), font: ui.Font.sized(24.0, 1) })
+    let txt_brand = v.style(ui.Style { color: .Some(ui.Color.from_rgb(0xFFFFFF, 1.0)), font: ui.Font.sized(16.0, 1) })
+    let txt_section = v.style(ui.Style { color: .Some(ui.Color.from_rgb(0xFFFFFF, 1.0)), font: ui.Font.sized(14.0, 1) })
+    let txt_btn = v.style(ui.Style { color: .Some(ui.Color.from_rgb(0xFFFFFF, 1.0)), font: ui.Font.sized(13.0, 1) })
+    let txt_muted = v.style(ui.Style { color: .Some(ui.Color.from_rgb(0x8E8E93, 1.0)), font: ui.Font.sized(12.0, 0) })
+    let txt_ok = v.style(ui.Style { color: .Some(ui.Color.from_rgb(0x30D158, 1.0)), font: ui.Font.sized(12.0, 1) })
+    let txt_ai_lbl = v.style(ui.Style { color: .Some(ui.Color.from_rgb(0xBF5AF2, 1.0)), font: ui.Font.sized(13.0, 1) })
+    let txt_red = v.style(ui.Style { color: .Some(ui.Color.from_rgb(0xFF6961, 1.0)), font: ui.Font.sized(13.0, 1) })
+    let txt_amber = v.style(ui.Style { color: .Some(ui.Color.from_rgb(0xFFD60A, 1.0)), font: ui.Font.sized(13.0, 1) })
+    let txt_cell = v.style(ui.Style { color: .Some(ui.Color.from_rgb(0xF2F2F7, 1.0)), font: ui.Font.sized(12.0, 0) })
+    let txt_hdr = v.style(ui.Style { color: .Some(ui.Color.from_rgb(0x64D2FF, 1.0)), font: ui.Font.sized(12.0, 1) })
+
+    // Onboarding screen
+    if !s.onboarded {
+        v.col("onboard_root", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center, pad: ui.Insets.all(24.0), style: bg_root }) { mut v =>
+            v.col("onboard_card", ui.Box { w: .Fixed { pt: 720.0 }, h: .Hug, gap: 16.0, style: bg_card }) { mut v =>
+                v.text("ob_title", "Welcome to pgblood", txt_hero)
+                v.text("ob_sub", "Connect your PostgreSQL database to automatically build a vector index of your schema for RAG-powered natural-language SQL.", txt_muted)
+
+                v.col("ob_db_sec", ui.Box { w: .Fill, h: .Hug, gap: 8.0, style: bg_ai_card }) { mut v =>
+                    v.text("ob_db_lbl", "1 · PostgreSQL Connection", txt_section)
+                    v.field("ob_url", "postgres://user:pass@localhost:5432/rag_platform", s.url, ui.FieldSpec { w: .Fill, h: .Fixed { pt: 38.0 }, style: bg_field }, { move val => Msg.SetUrl(move val) })
+                }
+
+                v.col("ob_llm_sec", ui.Box { w: .Fill, h: .Hug, gap: 8.0, style: bg_ai_card }) { mut v =>
+                    v.text("ob_llm_lbl", "2 · LLM Provider (OpenAI-Compatible / Ollama / LM Studio)", txt_ai_lbl)
+                    v.field("ob_ep", "Endpoint URL", s.llm.endpoint, ui.FieldSpec { w: .Fill, h: .Fixed { pt: 36.0 }, style: bg_field }, { move val => Msg.SetLlmEndpoint(move val) })
+                    v.row("ob_llm_r2", ui.Box { w: .Fill, h: .Hug, gap: 8.0 }) { mut v =>
+                        v.field("ob_mod", "Model (e.g. qwen2.5-coder:7b or gpt-4o-mini)", s.llm.model, ui.FieldSpec { w: .Fill, h: .Fixed { pt: 36.0 }, style: bg_field }, { move val => Msg.SetLlmModel(move val) })
+                        v.field("ob_key", "API Key (optional)", s.llm.api_key, ui.FieldSpec { w: .Fill, h: .Fixed { pt: 36.0 }, style: bg_field }, { move val => Msg.SetLlmKey(move val) })
+                    }
+                }
+
+                v.text("ob_status", s.status, txt_muted)
+
+                v.row("ob_actions", ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween, align: .Center }) { mut v =>
+                    pill_btn(mut v, "ob_skip", "Skip to Workspace", btn_gray, txt_btn, Msg.SkipOnboarding)
+                    pill_btn(mut v, "ob_init", "Initialize & Index Schema", btn_blue, txt_btn, Msg.InitializeAndIndex)
+                }
+            }
+        }
+        return
+    }
+
+    // Main workspace
+    v.col("root", ui.Box { w: .Fill, h: .Fill, style: bg_root }) { mut v =>
+        // iOS-style top navigation bar
+        v.row("navbar", ui.Box { w: .Fill, h: .Hug, gap: 10.0, align: .Center, style: bg_nav }) { mut v =>
+            v.text("brand", "pgblood", txt_brand)
+            v.field("url", "postgres://user:pass@host:5432/db", s.url, ui.FieldSpec { w: .Fill, h: .Fixed { pt: 36.0 }, style: bg_field }, { move val => Msg.SetUrl(move val) })
+            let conn_lbl = if s.connected { "Disconnect" } else { "Connect" }
+            let conn_st = if s.connected { btn_gray } else { btn_blue }
+            pill_btn(mut v, "conn_btn", conn_lbl, conn_st, txt_btn, Msg.ConnectOrDisconnect)
+            let llm_lbl = if s.show_llm_config { "Hide LLM" } else { "LLM Setup" }
+            pill_btn(mut v, "llm_cfg_btn", llm_lbl, btn_gray, txt_btn, Msg.ToggleLlmConfig)
+            pill_btn(mut v, "onboard_btn", "Setup", btn_gray, txt_btn, Msg.OpenOnboarding)
+            v.row("rag_pill", ui.Box { w: .Hug, h: .Hug, style: badge_rag }) { mut v =>
+                v.text("rag_badge", s.rag_status, txt_ai_lbl)
+            }
+            v.row("status_pill", ui.Box { w: .Hug, h: .Hug, style: if s.connected { badge_live } else { badge_off } }) { mut v =>
+                v.text("status_badge", if s.connected { "● Live" } else { "○ Offline" }, if s.connected { txt_ok } else { txt_muted })
+            }
+        }
+
+        // Main split: iOS grouped sidebar + workspace
+        v.row("body", ui.Box { w: .Fill, h: .Fill, gap: 0.0 }) { mut v =>
+            // Left sidebar: grouped table list
+            v.col("sidebar", ui.Box { w: .Fixed { pt: 260.0 }, h: .Fill, gap: 10.0, style: bg_sidebar }) { mut v =>
+                v.row("sb_hdr", ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween, align: .Center }) { mut v =>
+                    v.text("sb_title", "Tables (${s.tables.len()})", txt_section)
+                    pill_btn(mut v, "refresh_btn", "Refresh", btn_gray, txt_btn, Msg.RefreshTables)
+                }
+                v.scroll("tables_scroll", ui.Box { w: .Fill, h: .Fill, gap: 6.0 }) { mut v =>
+                    if s.tables.is_empty() {
+                        v.text("no_tables", "Connect to index schemas", txt_muted)
+                    } else {
+                        for i in 0..s.tables.len() {
+                            let .Some(t) = s.tables.get_view(i) else { continue }
+                            v.row("tbl_$i", ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween, align: .Center, style: btn_tbl }) { mut v =>
+                                v.on_click(Msg.SelectTable(i))
+                                v.text("tn_$i", "${t.schema}.${t.name}", txt_cell)
+                                v.text("tr_$i", "~${t.row_estimate}", txt_muted)
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Right workspace
+            v.col("workspace", ui.Box { w: .Fill, h: .Fill, gap: 12.0, pad: ui.Insets.all(14.0) }) { mut v =>
+                // Optional collapsible LLM Configuration card
+                if s.show_llm_config {
+                    v.col("llm_card", ui.Box { w: .Fill, h: .Hug, gap: 8.0, style: bg_ai_card }) { mut v =>
+                        v.text("llm_hdr", "LLM Connection (OpenAI-Compatible / Ollama / LM Studio)", txt_ai_lbl)
+                        v.row("llm_fields", ui.Box { w: .Fill, h: .Hug, gap: 8.0 }) { mut v =>
+                            v.field("llm_ep", "Endpoint URL", s.llm.endpoint, ui.FieldSpec { w: .Fill, h: .Fixed { pt: 36.0 }, style: bg_field }, { move val => Msg.SetLlmEndpoint(move val) })
+                            v.field("llm_mod", "Model (e.g. gpt-4o-mini)", s.llm.model, ui.FieldSpec { w: .Fixed { pt: 200.0 }, h: .Fixed { pt: 36.0 }, style: bg_field }, { move val => Msg.SetLlmModel(move val) })
+                            v.field("llm_key", "API Key (optional)", s.llm.api_key, ui.FieldSpec { w: .Fixed { pt: 200.0 }, h: .Fixed { pt: 36.0 }, style: bg_field }, { move val => Msg.SetLlmKey(move val) })
+                        }
+                    }
+                }
+
+                // Ask AI (Natural Language -> Schema RAG -> SQL) card
+                v.col("ai_card", ui.Box { w: .Fill, h: .Hug, gap: 8.0, style: bg_ai_card }) { mut v =>
+                    v.row("ai_row", ui.Box { w: .Fill, h: .Hug, gap: 8.0, align: .Center }) { mut v =>
+                        v.text("ai_lbl", "✦ Ask AI", txt_ai_lbl)
+                        v.field("nl_input", "Ask in plain English — uses schema vector RAG", s.prompt, ui.FieldSpec { w: .Fill, h: .Fixed { pt: 36.0 }, style: bg_field }, { move val => Msg.SetPrompt(move val) })
+                        pill_btn(mut v, "ai_sql_btn", "Generate SQL", btn_gray, txt_btn, Msg.AskAiSql)
+                        pill_btn(mut v, "ai_run_btn", "Ask & Run", btn_ai, txt_btn, Msg.AskAiAndRun)
+                    }
+                }
+
+                // SQL Editor card
+                v.col("sql_card", ui.Box { w: .Fill, h: .Hug, gap: 10.0, style: bg_card }) { mut v =>
+                    v.row("sql_actions", ui.Box { w: .Fill, h: .Hug, gap: 8.0, align: .Center }) { mut v =>
+                        v.text("sql_lbl", "SQL Editor", txt_section)
+                        if s.sql_risk is .Destructive(_) {
+                            pill_btn(mut v, "confirm_run_btn", "⚠ Confirm & Run", btn_red, txt_btn, Msg.ForceRunQuery)
+                        } else {
+                            pill_btn(mut v, "run_btn", "▶ Run", btn_blue, txt_btn, Msg.RunQuery)
+                        }
+                        pill_btn(mut v, "p_ver", "Version", btn_gray, txt_btn, Msg.PresetVersion)
+                        pill_btn(mut v, "p_tbl", "Schemas", btn_gray, txt_btn, Msg.PresetTables)
+                        pill_btn(mut v, "p_act", "Activity", btn_gray, txt_btn, Msg.PresetActivity)
+                    }
+                    v.field("sql_input", "SELECT * FROM ...", s.sql, ui.FieldSpec { w: .Fill, h: .Fixed { pt: 40.0 }, style: bg_field }, { move val => Msg.SetSql(move val) })
+                }
+
+                // Destructive / Mutating SQL Guardrail Banner
+                match s.sql_risk {
+                    .Safe => ()
+                    .Destructive(msg) => {
+                        v.row("warn_red", ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween, align: .Center, style: bg_warn_red }) { mut v =>
+                            v.text("warn_red_txt", "⛔ $msg", txt_red)
+                        }
+                    }
+                    .Mutating(msg) => {
+                        v.row("warn_amber", ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween, align: .Center, style: bg_warn_amber }) { mut v =>
+                            v.text("warn_amber_txt", "⚠ $msg", txt_amber)
+                        }
+                    }
+                }
+
+                // Status & pagination bar
+                v.row("status_row", ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween, align: .Center, pad: ui.Insets.xy(4.0, 0.0) }) { mut v =>
+                    v.text("status_txt", s.status, txt_muted)
+                    let total = s.grid.rows.len()
+                    let start_ix = s.page * s.page_size
+                    let end_ix = if start_ix + s.page_size < total { start_ix + s.page_size } else { total }
+                    v.row("pager", ui.Box { w: .Hug, h: .Hug, gap: 8.0, align: .Center }) { mut v =>
+                        v.text("page_info", if total == 0 { "0 rows" } else { "Rows ${start_ix + 1}–$end_ix of $total" }, txt_muted)
+                        pill_btn(mut v, "prev_btn", "‹ Prev", btn_gray, txt_btn, Msg.PrevPage)
+                        pill_btn(mut v, "next_btn", "Next ›", btn_gray, txt_btn, Msg.NextPage)
+                    }
+                }
+
+                // Results grid card
+                v.scroll("grid_scroll", ui.Box { w: .Fill, h: .Fill, gap: 4.0, style: bg_card }) { mut v =>
+                    if s.grid.columns.is_empty() {
+                        v.text("empty_grid", "Run a query, ask AI in natural language, or tap a table on the left.", txt_muted)
+                    } else {
+                        v.row("hdr_row", ui.Box { w: .Fill, h: .Hug, gap: 8.0, style: bg_hdr }) { mut v =>
+                            for c_ix in 0..s.grid.columns.len() {
+                                let .Some(col_name) = s.grid.columns.get_view(c_ix) else { continue }
+                                v.col("hc_$c_ix", ui.Box { w: .Fixed { pt: 160.0 }, h: .Hug }) { mut v =>
+                                    v.text("ht_$c_ix", col_name, txt_hdr)
+                                }
+                            }
+                        }
+
+                        let total = s.grid.rows.len()
+                        let start_ix = s.page * s.page_size
+                        let end_ix = if start_ix + s.page_size < total { start_ix + s.page_size } else { total }
+                        for r_ix in start_ix..end_ix {
+                            let .Some(row_cells) = s.grid.rows.get_view(r_ix) else { continue }
+                            let row_style = if r_ix % 2 == 0 { bg_row_even } else { bg_row_odd }
+                            v.row("r_$r_ix", ui.Box { w: .Fill, h: .Hug, gap: 8.0, style: row_style }) { mut v =>
+                                for c_ix in 0..row_cells.len() {
+                                    let .Some(cell_val) = row_cells.get_view(c_ix) else { continue }
+                                    v.col("c_${r_ix}_$c_ix", ui.Box { w: .Fixed { pt: 160.0 }, h: .Hug }) { mut v =>
+                                        v.text("t_${r_ix}_$c_ix", cell_val, txt_cell)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+fn render_preview_bgra(raw_path: str, mode: str) -> u8 needs { ui.WindowHost, std.sys.Fs } fails { std.sys.IoError } {
+    let sh = ui.Window.open(1280.0, 820.0, "pgblood — PostgreSQL Client", .Dark, .Headless {})
+    defer sh.close()
+    if !sh.is_open() { return 2u8 }
+    let w = ui.Scene.open<Msg>(8192, 1280.0, 820.0)
+    let s = if mode == "onboard" {
+        AppState {
+            onboarded: false,
+            url: "postgres://rag_user@localhost:5432/rag_platform?sslmode=prefer",
+        }
+    } else {
+        AppState {
+            onboarded: true,
+            url: "postgres://rag_user@localhost:5432/rag_platform?sslmode=prefer",
+            prompt: "Delete all stale chunks older than 30 days",
+            sql: "DELETE FROM public.document_chunks WHERE created_at < now() - interval '30 days';",
+            sql_risk: analyze_sql_safety("DELETE FROM public.document_chunks WHERE created_at < now() - interval '30 days';"),
+            status: "Blocked auto-run: review destructive/mutating SQL warning below",
+            rag_status: "RAG: 4 vectorized · matched 2",
+            connected: true,
+            tables: [
+                TableInfo { schema: "public", name: "documents", row_estimate: 1420 },
+                TableInfo { schema: "public", name: "document_chunks", row_estimate: 48310 },
+                TableInfo { schema: "public", name: "embeddings", row_estimate: 48310 },
+                TableInfo { schema: "public", name: "agent_runs", row_estimate: 912 },
+            ],
+            grid: GridData {
+                columns: ["id", "doc_id", "chunk_index", "preview", "token_count"],
+                rows: [
+                    ["101", "doc_9a2f", "0", "Retrieval-Augmented Generation pipelines...", "312"],
+                    ["102", "doc_9a2f", "1", "Vector indexes use HNSW with cosine...", "298"],
+                    ["103", "doc_4c11", "0", "System prompt templates are versioned...", "245"],
+                ],
+                row_count: 3,
+                elapsed_ms: 2,
+                command_tag: "SELECT 3",
+            },
+        }
+    }
+    let kind = w.step_host_with(s, mut sh, draw)
+    let _ = sh.present_offscreen(mut w, kind, true)
+    let ps = sh.pixel_size()
+    let sz = ps.byte_len()
+    let pixels = Vec.filled<u8>(sz, 0u8)
+    let _ = sh.read_pixels(mut pixels)
+    let out = std.bytes.Bytes.with_capacity(16 + sz)
+    out.push_u32_le(ps.w)
+    out.push_u32_le(ps.h)
+    out.push_bytes(pixels.view_of())
+    std.sys.Fs.write(raw_path, std.bytes.Bytes.into_vec(move out))?
+    0u8
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host } {
+        let args = std.os.args()
+        if args.len() >= 2 && args[0] == "--screenshot" {
+            let mode = if args.len() >= 3 { args[2] } else { "workspace" }
+            provide { ui.WindowHost } {
+                return render_preview_bgra(args[1], mode) catch {
+                    std.sys.IoError { .. } => 2u8
+                }
+            }
+        }
+        provide { crypto.Unaudited, tls.Unaudited } {
+            provide { http.Client.Host } {
+                provide { http.ClientFetch(http.ClientFetchConfig { allow_http: true, allow_private_ips: true }) } {
+                    provide { ui.WindowHost } {
+                    let r = ui.app.Runner.open<ui.app.Main, Msg>()
+                    defer r.close()
+                    let s = AppState {}
+                    let conn_slot: Option<pg.Conn> = Option.None
+                    defer {
+                        if move conn_slot is .Some(c) {
+                            c.close()
+                        }
+                    }
+                    while r.next(
+                        mut s,
+                        { _st, mut sh => sh.window(ui.app.MAIN, "pgblood — PostgreSQL Client", 1280.0, 820.0) },
+                        { _id, st, mut v => draw(st, mut v) },
+                        on_msg,
+                    ) {
+                        let op = s.pending
+                        if !(op is .None) {
+                            s.pending = .None
+                            match op {
+                                .None => ()
+                                .Initialize => do_connect(mut s, mut conn_slot, true)
+                                .Connect => do_connect(mut s, mut conn_slot, false)
+                                .Disconnect => disconnect(mut s, mut conn_slot)
+                                .RefreshTables => do_refresh_tables(mut s, mut conn_slot)
+                                .RunQuery => do_run_query(mut s, mut conn_slot)
+                                .AskAi(run_after) => do_ask_ai(mut s, mut conn_slot, run_after)
+                            }
+                            r.invalidate(ui.app.MAIN)
+                        }
+                    }
+                    if r.has_open_error(ui.app.MAIN) { 2u8 } else { 0u8 }
+                }
+            }
+        }
+    }
+}
+}
+
+test "on_msg updates url, sql safety, prompt, and onboarding" {
+    let s = AppState {}
+    let cmds = ui.Cmds.new<Msg>()
+    assert !s.onboarded
+    on_msg(mut s, Msg.SkipOnboarding, mut cmds)
+    assert s.onboarded
+    on_msg(mut s, Msg.SetSql("DELETE FROM docs;"), mut cmds)
+    assert s.sql_risk is .Destructive(_)
+    on_msg(mut s, Msg.RunQuery, mut cmds)
+    assert s.pending == .None
+    on_msg(mut s, Msg.ForceRunQuery, mut cmds)
+    assert s.pending == .RunQuery
+}
