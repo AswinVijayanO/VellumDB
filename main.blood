@@ -555,10 +555,19 @@ pub fn on_msg(mut s: AppState, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
                     }
                 }
             } else if obj.kind == "function" {
-                let qs = pg.quote_ident(obj.schema) catch { _ => obj.schema.clone() }
-                let qn = pg.quote_ident(obj.name) catch { _ => obj.name.clone() }
-                set_sql_text(mut s, "SELECT $qs.$qn();")
-                s.status = "Loaded function ${obj.schema}.${obj.name}()"
+                match try {
+                    let qs = pg.quote_ident(obj.schema)?
+                    let qn = pg.quote_ident(obj.name)?
+                    "SELECT $qs.$qn();"
+                } {
+                    .Ok(q) => {
+                        set_sql_text(mut s, move q)
+                        s.status = "Loaded function ${obj.schema}.${obj.name}()"
+                    }
+                    .Err(e) => {
+                        s.status = "Invalid function identifier: ${format_pg_error(e)}"
+                    }
+                }
             } else {
                 match try { build_preview_sql(obj.schema, obj.name, 200)? } {
                     .Ok(q) => {
@@ -663,15 +672,19 @@ fn mask_db_url(url: str) -> str {
     "$scheme://$user@$host_db"
 }
 
+struct TreeGroupSpec {
+    kind_key: str
+    symbol: str
+    label: str
+    match_kind_a: str
+    match_kind_b: str
+}
+
 fn draw_tree_group(
     mut v: ui.View<Msg>,
     s: AppState,
     schema_name: str,
-    kind_key: str,
-    symbol: str,
-    label: str,
-    match_kind_a: str,
-    match_kind_b: str,
+    grp: TreeGroupSpec,
     filter_lower: str,
     btn_grp: ui.StyleId,
     btn_tbl: ui.StyleId,
@@ -684,13 +697,14 @@ fn draw_tree_group(
     for i in 0..s.db_objects.len() {
         let .Some(o) = s.db_objects.get_view(i) else { continue }
         let matches_filter = filter_lower.is_empty() || std.text.ascii_lower_str(o.name).contains(filter_lower)
-        if o.schema == schema_name && (o.kind == match_kind_a || o.kind == match_kind_b) && matches_filter {
+        if o.schema == schema_name && (o.kind == grp.match_kind_a || o.kind == grp.match_kind_b) && matches_filter {
             count += 1
         }
     }
     if count == 0 {
         return
     }
+    let kind_key = grp.kind_key
     let g_key = "grp:$schema_name:$kind_key"
     let is_col = filter_lower.is_empty() && s.collapsed.contains(g_key)
     let chev = if is_col { "chevron.right" } else { "chevron.down" }
@@ -699,8 +713,8 @@ fn draw_tree_group(
             v.on_click(Msg.ToggleTreeNode(g_key.clone()))
             v.row("tgr_${schema_name}_$kind_key", ui.Box { w: .Hug, h: .Hug, gap: 6.0, align: .Center }) { mut v =>
                 sym_icon(mut v, "tgc_${schema_name}_$kind_key", chev, 10.0, txt_muted)
-                sym_icon(mut v, "tgi_${schema_name}_$kind_key", symbol, 12.0, txt_muted)
-                v.text("tgl_${schema_name}_$kind_key", label, txt_muted)
+                sym_icon(mut v, "tgi_${schema_name}_$kind_key", grp.symbol, 12.0, txt_muted)
+                v.text("tgl_${schema_name}_$kind_key", grp.label, txt_muted)
             }
             v.text("tgcnt_${schema_name}_$kind_key", "$count", txt_muted)
         }
@@ -709,14 +723,14 @@ fn draw_tree_group(
         for i in 0..s.db_objects.len() {
             let .Some(o) = s.db_objects.get_view(i) else { continue }
             let matches_filter = filter_lower.is_empty() || std.text.ascii_lower_str(o.name).contains(filter_lower)
-            if o.schema == schema_name && (o.kind == match_kind_a || o.kind == match_kind_b) && matches_filter {
+            if o.schema == schema_name && (o.kind == grp.match_kind_a || o.kind == grp.match_kind_b) && matches_filter {
                 let is_active = s.active_object == "${o.schema}.${o.name}"
                 let row_st = if is_active { btn_tbl_active } else { btn_tbl }
                 v.row("ti_${schema_name}_${kind_key}_$i", ui.Box { w: .Fill, h: .Hug, pad: ui.Insets { left: 20.0, top: 1.0, right: 0.0, bottom: 1.0, specified: true } }) { mut v =>
                     v.row("tib_${schema_name}_${kind_key}_$i", ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween, align: .Center, style: row_st }) { mut v =>
                         v.on_click(Msg.SelectDbObject(i))
                         v.row("til_${schema_name}_${kind_key}_$i", ui.Box { w: .Hug, h: .Hug, gap: 6.0, align: .Center }) { mut v =>
-                            sym_icon(mut v, "tiic_${schema_name}_${kind_key}_$i", symbol, 11.0, txt_ink)
+                            sym_icon(mut v, "tiic_${schema_name}_${kind_key}_$i", grp.symbol, 11.0, txt_ink)
                             v.text("tin_${schema_name}_${kind_key}_$i", o.name, txt_cell)
                         }
                         if o.kind == "table" && o.row_estimate >= 0 {
@@ -1184,10 +1198,10 @@ pub fn draw(s: AppState, mut v: ui.View<Msg>) {
                                     }
                                 }
                                 if !sc_col {
-                                    draw_tree_group(mut v, s, sc, "tbl", "tablecells", "Tables", "table", "table", filter_lower, btn_tree_hdr, btn_tbl, btn_tbl_active, txt_ink, txt_cell, txt_muted)
-                                    draw_tree_group(mut v, s, sc, "view", "eye", "Views", "view", "matview", filter_lower, btn_tree_hdr, btn_tbl, btn_tbl_active, txt_ink, txt_cell, txt_muted)
-                                    draw_tree_group(mut v, s, sc, "seq", "number", "Sequences", "sequence", "sequence", filter_lower, btn_tree_hdr, btn_tbl, btn_tbl_active, txt_ink, txt_cell, txt_muted)
-                                    draw_tree_group(mut v, s, sc, "fn", "function", "Functions", "function", "function", filter_lower, btn_tree_hdr, btn_tbl, btn_tbl_active, txt_ink, txt_cell, txt_muted)
+                                    draw_tree_group(mut v, s, sc, TreeGroupSpec { kind_key: "tbl", symbol: "tablecells", label: "Tables", match_kind_a: "table", match_kind_b: "table" }, filter_lower, btn_tree_hdr, btn_tbl, btn_tbl_active, txt_ink, txt_cell, txt_muted)
+                                    draw_tree_group(mut v, s, sc, TreeGroupSpec { kind_key: "view", symbol: "eye", label: "Views", match_kind_a: "view", match_kind_b: "matview" }, filter_lower, btn_tree_hdr, btn_tbl, btn_tbl_active, txt_ink, txt_cell, txt_muted)
+                                    draw_tree_group(mut v, s, sc, TreeGroupSpec { kind_key: "seq", symbol: "number", label: "Sequences", match_kind_a: "sequence", match_kind_b: "sequence" }, filter_lower, btn_tree_hdr, btn_tbl, btn_tbl_active, txt_ink, txt_cell, txt_muted)
+                                    draw_tree_group(mut v, s, sc, TreeGroupSpec { kind_key: "fn", symbol: "function", label: "Functions", match_kind_a: "function", match_kind_b: "function" }, filter_lower, btn_tree_hdr, btn_tbl, btn_tbl_active, txt_ink, txt_cell, txt_muted)
                                 }
                             }
                         }
@@ -1276,13 +1290,13 @@ pub fn draw(s: AppState, mut v: ui.View<Msg>) {
                                                 }
                                                 for c_ix in 0..nd.columns.len() {
                                                     let .Some(col) = nd.columns.get_view(c_ix) else { continue }
-                                                    let is_fk = false
-                                                    for f_ix in 0..s.foreign_keys.len() {
+                                                    let is_fk = for f_ix in 0..s.foreign_keys.len() {
                                                         let .Some(fk) = s.foreign_keys.get_view(f_ix) else { continue }
                                                         if fk.from_schema == nd.schema && fk.from_table == nd.name && fk.from_col == col.name {
-                                                            is_fk = true
-                                                            break
+                                                            break true
                                                         }
+                                                    } else {
+                                                        false
                                                     }
                                                     v.row("ec_${n_ix}_$c_ix", ui.Box { w: .Fill, h: .Fixed { pt: 20.0 }, justify: .SpaceBetween, align: .Center, pad: ui.Insets.xy(4.0, 0.0) }) { mut v =>
                                                         v.text("ecn_${n_ix}_$c_ix", if is_fk { "◆ ${col.name}" } else { col.name }, if is_fk { txt_dark_fk } else { txt_dark_hdr })
@@ -1447,12 +1461,12 @@ pub fn draw(s: AppState, mut v: ui.View<Msg>) {
                             let lexer = syntax.start("sql")
                             for l_ix in 0..sql_lines.len() {
                                 let line_num = l_ix + 1
-                                let line_has_err = false
-                                for iss_ix in 0..s.sql_issues.len() {
+                                let line_has_err = for iss_ix in 0..s.sql_issues.len() {
                                     if s.sql_issues[iss_ix].line == line_num {
-                                        line_has_err = true
-                                        break
+                                        break true
                                     }
+                                } else {
+                                    false
                                 }
                                 let .Some(line_str) = sql_lines.get_view(l_ix) else { continue }
                                 let spans: Vec<syntax.Span> = []

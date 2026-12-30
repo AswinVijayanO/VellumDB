@@ -21,12 +21,12 @@ pub struct HistoryEntry {
     pub command_tag: str
 }
 
-fn escape_csv_field(s: str) -> str {
+fn escape_csv_field(s: view str) -> str {
     let needs_quote = s.contains(",") || s.contains("\"") || s.contains("\n") || s.contains("\r")
     if !needs_quote {
-        return s.clone()
+        return s.to_owned()
     }
-    let escaped = s.replace("\"", "\"\"")
+    let escaped = s.to_owned().replace("\"", "\"\"")
     "\"$escaped\""
 }
 
@@ -36,7 +36,7 @@ pub fn grid_to_csv(grid: GridData) -> str {
         if c_ix > 0 {
             out.push(",")
         }
-        let .Some(col) = grid.columns.get_cloned(c_ix) else { continue }
+        let .Some(col) = grid.columns.get_view(c_ix) else { continue }
         out.push(escape_csv_field(col))
     }
     out.push("\n")
@@ -46,7 +46,7 @@ pub fn grid_to_csv(grid: GridData) -> str {
             if c_ix > 0 {
                 out.push(",")
             }
-            let .Some(cell) = row.get_cloned(c_ix) else { continue }
+            let .Some(cell) = row.get_view(c_ix) else { continue }
             out.push(escape_csv_field(cell))
         }
         out.push("\n")
