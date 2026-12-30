@@ -1,0 +1,66 @@
+namespace pgblood
+
+@derive(std.Json)
+pub struct SavedConfig {
+    pub onboarded: bool = false
+    pub db_url: str = "postgres://postgres:postgres@localhost:5432/postgres?sslmode=prefer"
+    pub llm_endpoint: str = "http://localhost:11434/v1/chat/completions"
+    pub llm_model: str = "qwen2.5-coder:7b"
+    pub llm_api_key: str = ""
+}
+
+pub fn config_file_path() -> Option<str> needs { std.sys.Env } {
+    let .Some(home) = std.sys.Env.var("HOME") else { return Option.None }
+    .Some("$home/.pgblood/config.json")
+}
+
+pub fn encode_saved_config(cfg: SavedConfig) -> str {
+    std.json.encode(cfg)
+}
+
+pub fn decode_saved_config(raw: str) -> SavedConfig fails { std.json.Bad } {
+    std.json.decode<SavedConfig>(raw)?
+}
+
+pub fn load_saved_config() -> Option<SavedConfig> needs { std.sys.Env, std.sys.Fs } {
+    let .Some(path) = config_file_path() else { return Option.None }
+    let file_exists = std.sys.Fs.exists(path) catch {
+        std.sys.IoError { .. } => false
+    }
+    if !file_exists {
+        return Option.None
+    }
+    let raw = std.sys.Fs.read_text(path) catch {
+        std.sys.IoError { .. } => return Option.None
+        std.Malformed { .. } => return Option.None
+    }
+    let cfg = decode_saved_config(raw) catch {
+        std.json.Bad { .. } => return Option.None
+    }
+    .Some(move cfg)
+}
+
+pub fn save_config(cfg: SavedConfig) needs { std.sys.Env, std.sys.Fs } fails { std.sys.IoError } {
+    let .Some(home) = std.sys.Env.var("HOME") else { return }
+    let dir = "$home/.pgblood"
+    std.sys.Fs.make_dir_all(dir)?
+    let path = "$dir/config.json"
+    let json_text = encode_saved_config(cfg)
+    std.sys.Fs.write(path, std.bytes.of_str(json_text))?
+}
+
+test "SavedConfig JSON round-trip preserves DB URL and LLM settings" {
+    let c = SavedConfig {
+        onboarded: true,
+        db_url: "postgres://rag:secret@localhost:5432/testdb",
+        llm_endpoint: "http://localhost:1235/v1",
+        llm_model: "gemma-4-e4b-it-mlx",
+        llm_api_key: "",
+    }
+    let raw = encode_saved_config(c)
+    let dec = decode_saved_config(raw)?
+    assert dec.onboarded
+    assert dec.db_url == "postgres://rag:secret@localhost:5432/testdb"
+    assert dec.llm_endpoint == "http://localhost:1235/v1"
+    assert dec.llm_model == "gemma-4-e4b-it-mlx"
+}

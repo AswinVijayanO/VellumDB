@@ -15,6 +15,7 @@ pub enum Msg {
     InitializeAndIndex
     ConnectOrDisconnect
     RefreshTables
+    ReindexRag
     SelectTable(u64)
     RunQuery
     ForceRunQuery
@@ -113,7 +114,21 @@ fn sync_schema_and_rag(mut s: AppState, mut conn: pg.Conn) needs { std.sys.Net, 
     }
 }
 
-fn do_connect(mut s: AppState, mut conn_slot: Option<pg.Conn>, finish_onboarding: bool) needs { std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, crypto.Crypto, tls.Tls } {
+fn persist_state(mut s: AppState) needs { std.sys.Env, std.sys.Fs } {
+    save_config(SavedConfig {
+        onboarded: s.onboarded,
+        db_url: s.url.clone(),
+        llm_endpoint: s.llm.endpoint.clone(),
+        llm_model: s.llm.model.clone(),
+        llm_api_key: s.llm.api_key.clone(),
+    }) catch {
+        std.sys.IoError { .. } => {
+            s.status = "Connected (warning: could not save ~/.pgblood/config.json)"
+        }
+    }
+}
+
+fn do_connect(mut s: AppState, mut conn_slot: Option<pg.Conn>, finish_onboarding: bool) needs { std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, std.sys.Env, std.sys.Fs, crypto.Crypto, tls.Tls } {
     disconnect(mut s, mut conn_slot)
     let conn_res = try { connect_url(s.url)? }
     match move conn_res {
@@ -127,6 +142,7 @@ fn do_connect(mut s: AppState, mut conn_slot: Option<pg.Conn>, finish_onboarding
             if finish_onboarding {
                 s.onboarded = true
             }
+            persist_state(mut s)
         }
         .Err(e) => {
             s.connected = false
@@ -240,6 +256,10 @@ pub fn on_msg(mut s: AppState, move msg: Msg, mut _cmds: ui.Cmds<Msg>) {
             }
         }
         .RefreshTables => s.pending = .RefreshTables
+        .ReindexRag => {
+            s.pending = .RefreshTables
+            s.status = "Re-indexing tables, columns & FKs for RAG..."
+        }
         .SelectTable(ix) => {
             let .Some(t) = s.tables.get_view(ix) else { return }
             match try { build_preview_sql(t.schema, t.name, 200)? } {
@@ -496,6 +516,7 @@ pub fn draw(s: AppState, mut v: ui.View<Msg>) {
             let er_lbl = if s.show_er { "Query View" } else { "ER Diagram" }
             let er_st = if s.show_er { btn_blue } else { btn_gray }
             pill_btn(mut v, "er_btn", er_lbl, er_st, txt_btn, Msg.ToggleErView)
+            pill_btn(mut v, "reindex_btn", "Re-index RAG", btn_gray, txt_btn, Msg.ReindexRag)
             pill_btn(mut v, "onboard_btn", "Setup", btn_gray, txt_btn, Msg.OpenOnboarding)
             v.row("rag_pill", ui.Box { w: .Hug, h: .Hug, style: badge_rag }) { mut v =>
                 v.text("rag_badge", s.rag_status, txt_ai_lbl)
@@ -834,6 +855,17 @@ pub fn main() -> u8 {
                     let r = ui.app.Runner.open<ui.app.Main, Msg>()
                     defer r.close()
                     let s = AppState {}
+                    if load_saved_config() is .Some(cfg) {
+                        s.onboarded = cfg.onboarded
+                        s.url = cfg.db_url
+                        s.llm.endpoint = cfg.llm_endpoint
+                        s.llm.model = cfg.llm_model
+                        s.llm.api_key = cfg.llm_api_key
+                        if s.onboarded {
+                            s.pending = .Connect
+                            s.status = "Loaded saved DB config — connecting & indexing..."
+                        }
+                    }
                     let conn_slot: Option<pg.Conn> = Option.None
                     defer {
                         if move conn_slot is .Some(c) {
