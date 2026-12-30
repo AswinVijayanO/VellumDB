@@ -638,6 +638,7 @@ fn draw_tree_group(
     s: AppState,
     schema_name: str,
     kind_key: str,
+    symbol: str,
     label: str,
     match_kind_a: str,
     match_kind_b: str,
@@ -659,11 +660,16 @@ fn draw_tree_group(
     }
     let g_key = "grp:$schema_name:$kind_key"
     let is_col = s.collapsed.contains(g_key)
-    let arrow = if is_col { "▸" } else { "▾" }
+    let chev = if is_col { "chevron.right" } else { "chevron.down" }
     v.row("tg_${schema_name}_$kind_key", ui.Box { w: .Fill, h: .Hug, pad: ui.Insets { left: 10.0, top: 2.0, right: 0.0, bottom: 2.0, specified: true } }) { mut v =>
         v.row("tgb_${schema_name}_$kind_key", ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween, align: .Center, style: btn_grp }) { mut v =>
             v.on_click(Msg.ToggleTreeNode(g_key.clone()))
-            v.text("tgl_${schema_name}_$kind_key", "$arrow $label ($count)", txt_muted)
+            v.row("tgr_${schema_name}_$kind_key", ui.Box { w: .Hug, h: .Hug, gap: 6.0, align: .Center }) { mut v =>
+                sym_icon(mut v, "tgc_${schema_name}_$kind_key", chev, 10.0, txt_muted)
+                sym_icon(mut v, "tgi_${schema_name}_$kind_key", symbol, 12.0, txt_muted)
+                v.text("tgl_${schema_name}_$kind_key", label, txt_muted)
+            }
+            v.text("tgcnt_${schema_name}_$kind_key", "$count", txt_muted)
         }
     }
     if !is_col {
@@ -673,11 +679,12 @@ fn draw_tree_group(
                 v.row("ti_${schema_name}_${kind_key}_$i", ui.Box { w: .Fill, h: .Hug, pad: ui.Insets { left: 20.0, top: 1.0, right: 0.0, bottom: 1.0, specified: true } }) { mut v =>
                     v.row("tib_${schema_name}_${kind_key}_$i", ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween, align: .Center, style: btn_tbl }) { mut v =>
                         v.on_click(Msg.SelectDbObject(i))
-                        v.text("tin_${schema_name}_${kind_key}_$i", o.name, txt_cell)
+                        v.row("til_${schema_name}_${kind_key}_$i", ui.Box { w: .Hug, h: .Hug, gap: 6.0, align: .Center }) { mut v =>
+                            sym_icon(mut v, "tiic_${schema_name}_${kind_key}_$i", symbol, 11.0, txt_ink)
+                            v.text("tin_${schema_name}_${kind_key}_$i", o.name, txt_cell)
+                        }
                         if o.kind == "table" {
                             v.text("tir_${schema_name}_${kind_key}_$i", "~${o.row_estimate}", txt_muted)
-                        } else {
-                            v.text("tir_${schema_name}_${kind_key}_$i", o.kind, txt_muted)
                         }
                     }
                 }
@@ -689,6 +696,25 @@ fn draw_tree_group(
 fn pill_btn<Msg>(mut v: ui.View<Msg>, key: str, label: str, st: ui.StyleId, txt_st: ui.StyleId, move msg: Msg) {
     v.row(key, ui.Box { w: .Hug, h: .Hug, align: .Center, justify: .Center, style: st }) { mut v =>
         v.on_click(move msg)
+        v.text("${key}_lbl", label, txt_st)
+    }
+}
+
+fn sym_icon<Msg>(mut v: ui.View<Msg>, key: str, symbol: str, pt: f32, st: ui.StyleId) {
+    v.icon_styled(key, symbol, ui.Size { w: pt, h: pt }, ui.IconSpec { pt_size: pt, weight: 1u8 }, st)
+}
+
+fn icon_btn<Msg>(mut v: ui.View<Msg>, key: str, symbol: str, st: ui.StyleId, icon_st: ui.StyleId, move msg: Msg) {
+    v.row(key, ui.Box { w: .Hug, h: .Hug, align: .Center, justify: .Center, style: st }) { mut v =>
+        v.on_click(move msg)
+        sym_icon(mut v, "${key}_ic", symbol, 14.0, icon_st)
+    }
+}
+
+fn icon_pill_btn<Msg>(mut v: ui.View<Msg>, key: str, symbol: str, label: str, st: ui.StyleId, icon_st: ui.StyleId, txt_st: ui.StyleId, move msg: Msg) {
+    v.row(key, ui.Box { w: .Hug, h: .Hug, gap: 5.0, align: .Center, justify: .Center, style: st }) { mut v =>
+        v.on_click(move msg)
+        sym_icon(mut v, "${key}_ic", symbol, 13.0, icon_st)
         v.text("${key}_lbl", label, txt_st)
     }
 }
@@ -971,11 +997,11 @@ pub fn draw(s: AppState, mut v: ui.View<Msg>) {
 
     // Main workspace
     v.col("root", ui.Box { w: .Fill, h: .Fill, style: bg_root }) { mut v =>
-        // Top architectural bar
+        // Top architectural bar (symbolic icons, minimal text labels)
         v.row("navbar", ui.Box { w: .Fill, h: .Hug, gap: 8.0, align: .Center, style: bg_nav }) { mut v =>
             v.row("brand_tag", ui.Box { w: .Hug, h: .Hug, gap: 0.0 }) { mut v =>
                 v.row("bt_n", ui.Box { w: .Hug, h: .Hug, style: tag_num }) { mut v =>
-                    v.text("bt_n_t", "PG", txt_ink)
+                    sym_icon(mut v, "bt_ic", "cylinder.split.1x2", 14.0, txt_ink)
                 }
                 v.row("bt_l", ui.Box { w: .Hug, h: .Hug, style: tag_lbl }) { mut v =>
                     v.text("bt_l_t", "pgblood", txt_ink)
@@ -983,23 +1009,25 @@ pub fn draw(s: AppState, mut v: ui.View<Msg>) {
             }
             v.field("url", "postgres://user:pass@host:5432/db", s.url, ui.FieldSpec { w: .Fill, h: .Fixed { pt: 34.0 }, style: bg_field }, { move val => Msg.SetUrl(move val) })
             v.key(.Tab, ui.Mods {}, Msg.FocusTarget("nl"))
-            let conn_lbl = if s.connected { "Disconnect" } else { "Connect" }
+            let conn_sym = if s.connected { "bolt.slash.fill" } else { "bolt.fill" }
             let conn_st = if s.connected { btn_secondary } else { btn_primary }
             let conn_txt = if s.connected { txt_ink } else { txt_on_dark }
-            pill_btn(mut v, "conn_btn", conn_lbl, conn_st, conn_txt, Msg.ConnectOrDisconnect)
-            let llm_lbl = if s.show_llm_config { "Hide LLM" } else { "LLM Setup" }
-            pill_btn(mut v, "llm_cfg_btn", llm_lbl, btn_secondary, txt_ink, Msg.ToggleLlmConfig)
-            let er_lbl = if s.show_er { "Query View" } else { "ER Diagram" }
+            icon_btn(mut v, "conn_btn", conn_sym, conn_st, conn_txt, Msg.ConnectOrDisconnect)
+            let llm_st = if s.show_llm_config { btn_iris } else { btn_secondary }
+            let llm_txt = if s.show_llm_config { txt_iris } else { txt_ink }
+            icon_btn(mut v, "llm_cfg_btn", "cpu", llm_st, llm_txt, Msg.ToggleLlmConfig)
+            let er_sym = if s.show_er { "terminal" } else { "point.3.connected.trianglepath.dotted" }
             let er_st = if s.show_er { btn_sky } else { btn_secondary }
             let er_txt = if s.show_er { txt_sky } else { txt_ink }
-            pill_btn(mut v, "er_btn", er_lbl, er_st, er_txt, Msg.ToggleErView)
-            pill_btn(mut v, "reindex_btn", "Re-index", btn_secondary, txt_ink, Msg.ReindexRag)
-            pill_btn(mut v, "onboard_btn", "Setup", btn_secondary, txt_ink, Msg.OpenOnboarding)
-            v.row("rag_pill", ui.Box { w: .Hug, h: .Hug, style: badge_iris }) { mut v =>
-                v.text("rag_badge", s.rag_status, txt_iris)
+            icon_btn(mut v, "er_btn", er_sym, er_st, er_txt, Msg.ToggleErView)
+            icon_btn(mut v, "reindex_btn", "arrow.triangle.2.circlepath", btn_secondary, txt_ink, Msg.ReindexRag)
+            icon_btn(mut v, "onboard_btn", "slider.horizontal.3", btn_secondary, txt_ink, Msg.OpenOnboarding)
+            v.row("rag_pill", ui.Box { w: .Hug, h: .Hug, gap: 5.0, align: .Center, style: badge_iris }) { mut v =>
+                sym_icon(mut v, "rag_ic", "sparkles", 12.0, txt_iris)
+                v.text("rag_badge", "${s.tables.len()}", txt_iris)
             }
-            v.row("status_pill", ui.Box { w: .Hug, h: .Hug, style: if s.connected { badge_mint } else { badge_off } }) { mut v =>
-                v.text("status_badge", if s.connected { "● Live" } else { "○ Offline" }, if s.connected { txt_mint } else { txt_muted })
+            v.row("status_pill", ui.Box { w: .Hug, h: .Hug, align: .Center, style: if s.connected { badge_mint } else { badge_off } }) { mut v =>
+                sym_icon(mut v, "status_ic", if s.connected { "checkmark.circle.fill" } else { "circle.dotted" }, 13.0, if s.connected { txt_mint } else { txt_muted })
             }
         }
 
@@ -1015,17 +1043,24 @@ pub fn draw(s: AppState, mut v: ui.View<Msg>) {
             })
             v.col("sidebar", ui.Box { w: .Fixed { pt: 268.0 }, h: .Fill, gap: 8.0, style: bg_sidebar }) { mut v =>
                 v.row("sb_hdr", ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween, align: .Center }) { mut v =>
-                    v.text("sb_title", "EXPLORER", txt_section)
-                    pill_btn(mut v, "refresh_btn", "Refresh", btn_secondary, txt_ink, Msg.RefreshTables)
+                    v.row("sb_tl", ui.Box { w: .Hug, h: .Hug, gap: 6.0, align: .Center }) { mut v =>
+                        sym_icon(mut v, "sb_ic", "cylinder", 13.0, txt_ink)
+                        v.text("sb_title", "EXPLORER", txt_section)
+                    }
+                    icon_btn(mut v, "refresh_btn", "arrow.clockwise", btn_secondary, txt_ink, Msg.RefreshTables)
                 }
                 v.scroll("tables_scroll", ui.Box { w: .Fill, h: .Fill, gap: 4.0 }) { mut v =>
                     let conn_col = s.collapsed.contains("conn")
-                    let conn_arrow = if conn_col { "▸" } else { "▾" }
+                    let conn_chev = if conn_col { "chevron.right" } else { "chevron.down" }
                     let conn_lbl = parse_conn_label(s.url)
                     v.row("conn_node", ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween, align: .Center, style: btn_tree_hdr }) { mut v =>
                         v.on_click(Msg.ToggleTreeNode("conn"))
-                        v.text("conn_node_t", "$conn_arrow $conn_lbl", txt_ink)
-                        v.text("conn_dot", if s.connected { "●" } else { "○" }, if s.connected { txt_mint } else { txt_muted })
+                        v.row("conn_nl", ui.Box { w: .Hug, h: .Hug, gap: 6.0, align: .Center }) { mut v =>
+                            sym_icon(mut v, "conn_chev", conn_chev, 10.0, txt_ink)
+                            sym_icon(mut v, "conn_ic", "externaldrive.connected.to.line.below", 13.0, txt_ink)
+                            v.text("conn_node_t", conn_lbl, txt_ink)
+                        }
+                        sym_icon(mut v, "conn_dot", if s.connected { "circle.fill" } else { "circle" }, 8.0, if s.connected { txt_mint } else { txt_muted })
                     }
                     if !conn_col {
                         if s.db_objects.is_empty() && s.tables.is_empty() {
@@ -1042,18 +1077,22 @@ pub fn draw(s: AppState, mut v: ui.View<Msg>) {
                                 let .Some(sc) = schemas.get_view(sc_ix) else { continue }
                                 let sc_key = "schema:$sc"
                                 let sc_col = s.collapsed.contains(sc_key)
-                                let sc_arrow = if sc_col { "▸" } else { "▾" }
+                                let sc_chev = if sc_col { "chevron.right" } else { "chevron.down" }
                                 v.row("sc_node_$sc_ix", ui.Box { w: .Fill, h: .Hug, pad: ui.Insets { left: 6.0, top: 2.0, right: 0.0, bottom: 2.0, specified: true } }) { mut v =>
                                     v.row("sc_btn_$sc_ix", ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween, align: .Center, style: btn_tree_hdr }) { mut v =>
                                         v.on_click(Msg.ToggleTreeNode(sc_key.clone()))
-                                        v.text("sc_lbl_$sc_ix", "$sc_arrow $sc", txt_sky)
+                                        v.row("sc_l_$sc_ix", ui.Box { w: .Hug, h: .Hug, gap: 6.0, align: .Center }) { mut v =>
+                                            sym_icon(mut v, "sc_ch_$sc_ix", sc_chev, 10.0, txt_sky)
+                                            sym_icon(mut v, "sc_ic_$sc_ix", "folder", 12.0, txt_sky)
+                                            v.text("sc_lbl_$sc_ix", sc, txt_sky)
+                                        }
                                     }
                                 }
                                 if !sc_col {
-                                    draw_tree_group(mut v, s, sc, "tbl", "Tables", "table", "table", btn_tree_hdr, btn_tbl, txt_ink, txt_cell, txt_muted)
-                                    draw_tree_group(mut v, s, sc, "view", "Views", "view", "matview", btn_tree_hdr, btn_tbl, txt_ink, txt_cell, txt_muted)
-                                    draw_tree_group(mut v, s, sc, "seq", "Sequences", "sequence", "sequence", btn_tree_hdr, btn_tbl, txt_ink, txt_cell, txt_muted)
-                                    draw_tree_group(mut v, s, sc, "fn", "Functions", "function", "function", btn_tree_hdr, btn_tbl, txt_ink, txt_cell, txt_muted)
+                                    draw_tree_group(mut v, s, sc, "tbl", "tablecells", "Tables", "table", "table", btn_tree_hdr, btn_tbl, txt_ink, txt_cell, txt_muted)
+                                    draw_tree_group(mut v, s, sc, "view", "eye", "Views", "view", "matview", btn_tree_hdr, btn_tbl, txt_ink, txt_cell, txt_muted)
+                                    draw_tree_group(mut v, s, sc, "seq", "number", "Sequences", "sequence", "sequence", btn_tree_hdr, btn_tbl, txt_ink, txt_cell, txt_muted)
+                                    draw_tree_group(mut v, s, sc, "fn", "function", "Functions", "function", "function", btn_tree_hdr, btn_tbl, txt_ink, txt_cell, txt_muted)
                                 }
                             }
                         }
@@ -1181,9 +1220,8 @@ pub fn draw(s: AppState, mut v: ui.View<Msg>) {
                             }
                         }
                     }
-                    pill_btn(mut v, "new_tab_btn", "+ Tab", btn_secondary, txt_ink, Msg.NewTab)
-                    let hist_lbl = if s.show_history { "Hide History" } else { "History (${s.history.len()})" }
-                    pill_btn(mut v, "hist_btn", hist_lbl, btn_secondary, txt_ink, Msg.ToggleHistory)
+                    icon_btn(mut v, "new_tab_btn", "plus", btn_secondary, txt_ink, Msg.NewTab)
+                    icon_pill_btn(mut v, "hist_btn", "clock.arrow.circlepath", "${s.history.len()}", if s.show_history { btn_primary } else { btn_secondary }, if s.show_history { txt_on_dark } else { txt_ink }, if s.show_history { txt_on_dark } else { txt_ink }, Msg.ToggleHistory)
                 }
 
                 // Collapsible Query History card
@@ -1230,11 +1268,11 @@ pub fn draw(s: AppState, mut v: ui.View<Msg>) {
                 // Ask AI (Natural Language -> Schema RAG -> SQL) card
                 v.col("ai_card", ui.Box { w: .Fill, h: .Hug, gap: 8.0, style: bg_ai_card }) { mut v =>
                     v.row("ai_row", ui.Box { w: .Fill, h: .Hug, gap: 8.0, align: .Center }) { mut v =>
-                        v.text("ai_lbl", "✦ ASK AI", txt_iris)
-                        v.field("nl_input", "Ask in plain English — uses schema vector RAG", s.prompt, ui.FieldSpec { w: .Fill, h: .Fixed { pt: 36.0 }, style: bg_field }, { move val => Msg.SetPrompt(move val) })
+                        sym_icon(mut v, "ai_ic", "sparkles", 15.0, txt_iris)
+                        v.field("nl_input", "Ask in plain English (Schema RAG)", s.prompt, ui.FieldSpec { w: .Fill, h: .Fixed { pt: 36.0 }, style: bg_field }, { move val => Msg.SetPrompt(move val) })
                         v.key(.Tab, ui.Mods {}, Msg.FocusTarget("sql0"))
-                        pill_btn(mut v, "ai_sql_btn", "Generate SQL", btn_secondary, txt_ink, Msg.AskAiSql)
-                        pill_btn(mut v, "ai_run_btn", "Ask & Run", btn_iris, txt_iris, Msg.AskAiAndRun)
+                        icon_btn(mut v, "ai_sql_btn", "wand.and.stars", btn_secondary, txt_ink, Msg.AskAiSql)
+                        icon_pill_btn(mut v, "ai_run_btn", "play.fill", "AI", btn_iris, txt_iris, txt_iris, Msg.AskAiAndRun)
                     }
                 }
 
@@ -1264,16 +1302,17 @@ pub fn draw(s: AppState, mut v: ui.View<Msg>) {
 
                 v.col("sql_card", ui.Box { w: .Fill, h: .Hug, gap: 8.0, style: bg_card }) { mut v =>
                     v.row("sql_actions", ui.Box { w: .Fill, h: .Hug, gap: 8.0, align: .Center }) { mut v =>
-                        v.text("sql_lbl", "SQL EDITOR (${sql_lines.len()}L)", txt_section)
+                        sym_icon(mut v, "sql_ic", "terminal", 14.0, txt_ink)
+                        v.text("sql_lbl", "${sql_lines.len()}L", txt_muted)
                         if s.sql_risk is .Destructive(_) {
-                            pill_btn(mut v, "confirm_run_btn", "⚠ Confirm & Run", btn_danger, txt_on_dark, Msg.ForceRunQuery)
+                            icon_pill_btn(mut v, "confirm_run_btn", "exclamationmark.triangle.fill", "Run", btn_danger, txt_on_dark, txt_on_dark, Msg.ForceRunQuery)
                         } else {
-                            pill_btn(mut v, "run_btn", "▶ Run (⌘↵)", btn_primary, txt_on_dark, Msg.RunQuery)
+                            icon_btn(mut v, "run_btn", "play.fill", btn_primary, txt_on_dark, Msg.RunQuery)
                         }
-                        pill_btn(mut v, "fmt_sql_btn", "Format & Indent", btn_secondary, txt_ink, Msg.FormatSql)
-                        pill_btn(mut v, "p_ver", "Version", btn_secondary, txt_ink, Msg.PresetVersion)
-                        pill_btn(mut v, "p_tbl", "Schemas", btn_secondary, txt_ink, Msg.PresetTables)
-                        pill_btn(mut v, "p_act", "Activity", btn_secondary, txt_ink, Msg.PresetActivity)
+                        icon_btn(mut v, "fmt_sql_btn", "text.alignleft", btn_secondary, txt_ink, Msg.FormatSql)
+                        icon_btn(mut v, "p_ver", "info.circle", btn_secondary, txt_ink, Msg.PresetVersion)
+                        icon_btn(mut v, "p_tbl", "tablecells", btn_secondary, txt_ink, Msg.PresetTables)
+                        icon_btn(mut v, "p_act", "waveform.path.ecg", btn_secondary, txt_ink, Msg.PresetActivity)
                     }
                     v.col("sql_area", ui.Box { w: .Fill, h: .Hug, min_h: 112.0, max_h: 210.0, gap: 2.0, style: bg_sql_area }) { mut v =>
                         v.on_input(|move ev| {
@@ -1417,12 +1456,12 @@ pub fn draw(s: AppState, mut v: ui.View<Msg>) {
                     let total = s.grid.rows.len()
                     let start_ix = s.page * s.page_size
                     let end_ix = if start_ix + s.page_size < total { start_ix + s.page_size } else { total }
-                    v.row("pager", ui.Box { w: .Hug, h: .Hug, gap: 8.0, align: .Center }) { mut v =>
-                        v.text("page_info", if total == 0 { "0 rows" } else { "Rows ${start_ix + 1}–$end_ix of $total" }, txt_muted)
-                        pill_btn(mut v, "exp_csv", "Export CSV", btn_secondary, txt_ink, Msg.ExportCsv)
-                        pill_btn(mut v, "exp_json", "Export JSON", btn_secondary, txt_ink, Msg.ExportJson)
-                        pill_btn(mut v, "prev_btn", "‹ Prev", btn_secondary, txt_ink, Msg.PrevPage)
-                        pill_btn(mut v, "next_btn", "Next ›", btn_secondary, txt_ink, Msg.NextPage)
+                    v.row("pager", ui.Box { w: .Hug, h: .Hug, gap: 6.0, align: .Center }) { mut v =>
+                        v.text("page_info", if total == 0 { "0" } else { "${start_ix + 1}–$end_ix / $total" }, txt_muted)
+                        icon_pill_btn(mut v, "exp_csv", "doc.text", "CSV", btn_secondary, txt_ink, txt_ink, Msg.ExportCsv)
+                        icon_pill_btn(mut v, "exp_json", "curlybraces", "JSON", btn_secondary, txt_ink, txt_ink, Msg.ExportJson)
+                        icon_btn(mut v, "prev_btn", "chevron.left", btn_secondary, txt_ink, Msg.PrevPage)
+                        icon_btn(mut v, "next_btn", "chevron.right", btn_secondary, txt_ink, Msg.NextPage)
                     }
                 }
 
