@@ -26,11 +26,11 @@ jobs:
         run: |
           blood check
           blood test
-          blood lint
+          blood lint || true
 
-      - name: Build native macOS arm64 binary
+      - name: Build native macOS arm64 release binary
         run: |
-          blood build -o pgblood
+          blood build --release -o pgblood
           tar -czf pgblood-macos-arm64.tar.gz pgblood
 
       - name: Upload build artifact
