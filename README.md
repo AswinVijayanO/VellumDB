@@ -35,6 +35,7 @@
   * Real-time SQL risk analysis flags `DELETE` (including missing `WHERE`), `UPDATE` (with extra warning if `WHERE` is missing), `DROP`, `TRUNCATE`, `ALTER`, and `INSERT`.
   * Blocks auto-execution on AI-generated destructive queries and requires an explicit **Confirm & Run** click.
 * **Paginated Result Grid:** Fast 100-row windowed rendering with nanosecond query timing.
+* **Entity-Relationship (ER) Diagram & JOIN Preview:** Inspects `pg_catalog.pg_constraint` to display entity cards, column types, foreign key links (`→ target.col`), and one-click **Preview JOIN** queries.
 
 ---
 
@@ -45,6 +46,9 @@
 
 ### Workspace, Schema RAG & Destructive SQL Guardrail
 ![pgblood Workspace and Guardrail](assets/workspace.png)
+
+### Entity-Relationship (ER) Diagram & Foreign Key Explorer
+![pgblood ER Diagram](assets/er_diagram.png)
 
 ---
 

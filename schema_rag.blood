@@ -5,6 +5,16 @@ pub struct ColumnInfo {
     pub data_type: str
 }
 
+pub struct ForeignKeyInfo {
+    pub constraint_name: str
+    pub from_schema: str
+    pub from_table: str
+    pub from_col: str
+    pub to_schema: str
+    pub to_table: str
+    pub to_col: str
+}
+
 pub struct RichTableInfo {
     pub schema: str
     pub name: str

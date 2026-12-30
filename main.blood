@@ -8,6 +8,8 @@ pub enum Msg {
     SetLlmModel(str)
     SetLlmKey(str)
     ToggleLlmConfig
+    ToggleErView
+    PreviewFkJoin(u64)
     OpenOnboarding
     SkipOnboarding
     InitializeAndIndex
@@ -44,10 +46,13 @@ pub struct AppState {
     pub prompt: str = ""
     pub llm: LlmConfig = LlmConfig {}
     pub show_llm_config: bool = false
+    pub show_er: bool = false
     pub status: str = "Configure your database & LLM to build the schema vector index"
     pub rag_status: str = "Schema RAG: Not indexed"
     pub connected: bool = false
     pub tables: Vec<TableInfo> = []
+    pub rich_tables: Vec<RichTableInfo> = []
+    pub foreign_keys: Vec<ForeignKeyInfo> = []
     pub schema_index: SchemaVectorIndex = SchemaVectorIndex {}
     pub grid: GridData = GridData {
         columns: [],
@@ -67,6 +72,8 @@ fn disconnect(mut s: AppState, mut conn_slot: Option<pg.Conn>) needs { std.sys.N
     }
     s.connected = false
     s.tables = []
+    s.rich_tables = []
+    s.foreign_keys = []
     s.schema_index = SchemaVectorIndex {}
     s.rag_status = "Schema RAG: Not indexed"
     s.status = "Disconnected"
@@ -87,10 +94,18 @@ fn sync_schema_and_rag(mut s: AppState, mut conn: pg.Conn) needs { std.sys.Net, 
             }
             let idx = index_schema(rich_tables.view_of())
             let n = tbls.len()
+            let fks = try { fetch_foreign_keys(mut conn)? }
+            let fk_list: Vec<ForeignKeyInfo> = match move fks {
+                .Ok(list) => move list
+                .Err(_) => []
+            }
+            let fk_count = fk_list.len()
             s.tables = move tbls
+            s.rich_tables = move rich_tables
+            s.foreign_keys = move fk_list
             s.schema_index = move idx
             s.rag_status = "Schema RAG: $n tables vectorized"
-            s.status = "Connected · $n tables indexed for RAG"
+            s.status = "Connected · $n tables · $fk_count relationships"
         }
         .Err(e) => {
             s.status = "Connected, schema RAG index failed: ${format_pg_error(e)}"
@@ -192,6 +207,21 @@ pub fn on_msg(mut s: AppState, move msg: Msg, mut _cmds: ui.Cmds<Msg>) {
         .SetLlmModel(m) => s.llm.model = move m
         .SetLlmKey(k) => s.llm.api_key = move k
         .ToggleLlmConfig => s.show_llm_config = !s.show_llm_config
+        .ToggleErView => s.show_er = !s.show_er
+        .PreviewFkJoin(ix) => {
+            let .Some(fk) = s.foreign_keys.get_view(ix) else { return }
+            match try { build_fk_join_sql(fk, 50)? } {
+                .Ok(q) => {
+                    s.sql_risk = analyze_sql_safety(q)
+                    s.sql = move q
+                    s.show_er = false
+                    s.pending = .RunQuery
+                }
+                .Err(e) => {
+                    s.status = "Invalid FK identifier: ${format_pg_error(e)}"
+                }
+            }
+        }
         .OpenOnboarding => s.onboarded = false
         .SkipOnboarding => {
             s.onboarded = true
@@ -463,6 +493,9 @@ pub fn draw(s: AppState, mut v: ui.View<Msg>) {
             pill_btn(mut v, "conn_btn", conn_lbl, conn_st, txt_btn, Msg.ConnectOrDisconnect)
             let llm_lbl = if s.show_llm_config { "Hide LLM" } else { "LLM Setup" }
             pill_btn(mut v, "llm_cfg_btn", llm_lbl, btn_gray, txt_btn, Msg.ToggleLlmConfig)
+            let er_lbl = if s.show_er { "Query View" } else { "ER Diagram" }
+            let er_st = if s.show_er { btn_blue } else { btn_gray }
+            pill_btn(mut v, "er_btn", er_lbl, er_st, txt_btn, Msg.ToggleErView)
             pill_btn(mut v, "onboard_btn", "Setup", btn_gray, txt_btn, Msg.OpenOnboarding)
             v.row("rag_pill", ui.Box { w: .Hug, h: .Hug, style: badge_rag }) { mut v =>
                 v.text("rag_badge", s.rag_status, txt_ai_lbl)
@@ -498,6 +531,76 @@ pub fn draw(s: AppState, mut v: ui.View<Msg>) {
 
             // Right workspace
             v.col("workspace", ui.Box { w: .Fill, h: .Fill, gap: 12.0, pad: ui.Insets.all(14.0) }) { mut v =>
+                if s.show_er {
+                    v.scroll("er_scroll", ui.Box { w: .Fill, h: .Fill, gap: 12.0 }) { mut v =>
+                        // Foreign key relationships summary card
+                        v.col("er_fk_card", ui.Box { w: .Fill, h: .Hug, gap: 8.0, style: bg_card }) { mut v =>
+                            v.row("er_fk_hdr", ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween, align: .Center }) { mut v =>
+                                v.text("er_fk_title", "Entity Relationships (${s.foreign_keys.len()} Foreign Keys)", txt_section)
+                                v.text("er_fk_sub", "Click Preview JOIN to inspect related rows", txt_muted)
+                            }
+                            if s.foreign_keys.is_empty() {
+                                v.text("no_fks", "No foreign key constraints found (or connect to a database first).", txt_muted)
+                            } else {
+                                for fk_ix in 0..s.foreign_keys.len() {
+                                    let .Some(fk) = s.foreign_keys.get_view(fk_ix) else { continue }
+                                    let row_st = if fk_ix % 2 == 0 { bg_row_even } else { bg_row_odd }
+                                    v.row("fk_row_$fk_ix", ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween, align: .Center, style: row_st }) { mut v =>
+                                        v.row("fk_desc_$fk_ix", ui.Box { w: .Hug, h: .Hug, gap: 8.0, align: .Center }) { mut v =>
+                                            v.text("fk_from_$fk_ix", "${fk.from_schema}.${fk.from_table}.${fk.from_col}", txt_hdr)
+                                            v.text("fk_arrow_$fk_ix", "──▶", txt_ai_lbl)
+                                            v.text("fk_to_$fk_ix", "${fk.to_schema}.${fk.to_table}.${fk.to_col}", txt_ok)
+                                            v.text("fk_con_$fk_ix", "(${fk.constraint_name})", txt_muted)
+                                        }
+                                        pill_btn(mut v, "fk_join_$fk_ix", "Preview JOIN", btn_blue, txt_btn, Msg.PreviewFkJoin(fk_ix))
+                                    }
+                                }
+                            }
+                        }
+
+                        // Entity cards (2 per row)
+                        if s.rich_tables.is_empty() {
+                            v.col("er_empty", ui.Box { w: .Fill, h: .Hug, style: bg_card }) { mut v =>
+                                v.text("er_empty_txt", "Connect to a PostgreSQL database to render entity cards.", txt_muted)
+                            }
+                        } else {
+                            let n_ent = s.rich_tables.len()
+                            let r_idx: u64 = 0
+                            while r_idx < n_ent {
+                                v.row("er_pair_$r_idx", ui.Box { w: .Fill, h: .Hug, gap: 12.0 }) { mut v =>
+                                    for slot in 0..2 {
+                                        let t_ix = r_idx + slot
+                                        if t_ix < n_ent {
+                                            let .Some(rt) = s.rich_tables.get_view(t_ix) else { continue }
+                                            v.col("ent_$t_ix", ui.Box { w: .Fill, h: .Hug, gap: 6.0, style: bg_card }) { mut v =>
+                                                v.row("ent_hdr_$t_ix", ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween, align: .Center, style: bg_hdr }) { mut v =>
+                                                    v.text("ent_name_$t_ix", "${rt.schema}.${rt.name}", txt_hdr)
+                                                    v.text("ent_rows_$t_ix", "~${rt.row_estimate} rows", txt_muted)
+                                                }
+                                                for c_ix in 0..rt.columns.len() {
+                                                    let .Some(col) = rt.columns.get_view(c_ix) else { continue }
+                                                    let fk_target = ""
+                                                    for f_ix in 0..s.foreign_keys.len() {
+                                                        let .Some(fk) = s.foreign_keys.get_view(f_ix) else { continue }
+                                                        if fk.from_schema == rt.schema && fk.from_table == rt.name && fk.from_col == col.name {
+                                                            fk_target = " → ${fk.to_table}.${fk.to_col}"
+                                                            break
+                                                        }
+                                                    }
+                                                    v.row("ec_${t_ix}_$c_ix", ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween, align: .Center, pad: ui.Insets.xy(6.0, 2.0) }) { mut v =>
+                                                        v.text("ecn_${t_ix}_$c_ix", "${col.name}$fk_target", if fk_target.is_empty() { txt_cell } else { txt_ai_lbl })
+                                                        v.text("ect_${t_ix}_$c_ix", col.data_type, txt_muted)
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                                r_idx += 2
+                            }
+                        }
+                    }
+                } else {
                 // Optional collapsible LLM Configuration card
                 if s.show_llm_config {
                     v.col("llm_card", ui.Box { w: .Fill, h: .Hug, gap: 8.0, style: bg_ai_card }) { mut v =>
@@ -595,6 +698,7 @@ pub fn draw(s: AppState, mut v: ui.View<Msg>) {
                         }
                     }
                 }
+                }
             }
         }
     }
@@ -609,6 +713,65 @@ fn render_preview_bgra(raw_path: str, mode: str) -> u8 needs { ui.WindowHost, st
         AppState {
             onboarded: false,
             url: "postgres://rag_user@localhost:5432/rag_platform?sslmode=prefer",
+        }
+    } else if mode == "er" {
+        AppState {
+            onboarded: true,
+            show_er: true,
+            connected: true,
+            url: "postgres://rag_user@localhost:5432/rag_platform?sslmode=prefer",
+            rag_status: "RAG: 4 vectorized",
+            status: "Connected · 4 tables · 3 relationships",
+            tables: [
+                TableInfo { schema: "public", name: "documents", row_estimate: 1420 },
+                TableInfo { schema: "public", name: "document_chunks", row_estimate: 48310 },
+                TableInfo { schema: "public", name: "embeddings", row_estimate: 48310 },
+                TableInfo { schema: "public", name: "agent_runs", row_estimate: 912 },
+            ],
+            rich_tables: [
+                RichTableInfo {
+                    schema: "public", name: "documents", row_estimate: 1420,
+                    columns: [
+                        ColumnInfo { name: "id", data_type: "uuid" },
+                        ColumnInfo { name: "title", data_type: "text" },
+                        ColumnInfo { name: "source_uri", data_type: "text" },
+                    ],
+                    doc_text: "",
+                },
+                RichTableInfo {
+                    schema: "public", name: "document_chunks", row_estimate: 48310,
+                    columns: [
+                        ColumnInfo { name: "id", data_type: "bigint" },
+                        ColumnInfo { name: "doc_id", data_type: "uuid" },
+                        ColumnInfo { name: "chunk_index", data_type: "integer" },
+                        ColumnInfo { name: "content", data_type: "text" },
+                    ],
+                    doc_text: "",
+                },
+                RichTableInfo {
+                    schema: "public", name: "embeddings", row_estimate: 48310,
+                    columns: [
+                        ColumnInfo { name: "id", data_type: "bigint" },
+                        ColumnInfo { name: "chunk_id", data_type: "bigint" },
+                        ColumnInfo { name: "vector", data_type: "vector(1536)" },
+                    ],
+                    doc_text: "",
+                },
+                RichTableInfo {
+                    schema: "public", name: "agent_runs", row_estimate: 912,
+                    columns: [
+                        ColumnInfo { name: "id", data_type: "uuid" },
+                        ColumnInfo { name: "doc_id", data_type: "uuid" },
+                        ColumnInfo { name: "status", data_type: "text" },
+                    ],
+                    doc_text: "",
+                },
+            ],
+            foreign_keys: [
+                ForeignKeyInfo { constraint_name: "fk_chunks_doc", from_schema: "public", from_table: "document_chunks", from_col: "doc_id", to_schema: "public", to_table: "documents", to_col: "id" },
+                ForeignKeyInfo { constraint_name: "fk_emb_chunk", from_schema: "public", from_table: "embeddings", from_col: "chunk_id", to_schema: "public", to_table: "document_chunks", to_col: "id" },
+                ForeignKeyInfo { constraint_name: "fk_runs_doc", from_schema: "public", from_table: "agent_runs", from_col: "doc_id", to_schema: "public", to_table: "documents", to_col: "id" },
+            ],
         }
     } else {
         AppState {

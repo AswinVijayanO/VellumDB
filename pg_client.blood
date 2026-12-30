@@ -144,6 +144,42 @@ pub fn fetch_rich_schema(mut conn: pg.Conn) -> Vec<RichTableInfo> needs { std.sy
     out
 }
 
+pub fn fetch_foreign_keys(mut conn: pg.Conn) -> Vec<ForeignKeyInfo> needs { std.sys.Net, std.sys.Poll, tls.Tls } fails { pg.Error } {
+    let sql = "SELECT con.conname, fn.nspname, fc.relname, fa.attname, tn.nspname, tc.relname, ta.attname FROM pg_catalog.pg_constraint con JOIN pg_catalog.pg_class fc ON fc.oid = con.conrelid JOIN pg_catalog.pg_namespace fn ON fn.oid = fc.relnamespace JOIN pg_catalog.pg_class tc ON tc.oid = con.confrelid JOIN pg_catalog.pg_namespace tn ON tn.oid = tc.relnamespace JOIN pg_catalog.pg_attribute fa ON fa.attrelid = con.conrelid AND fa.attnum = con.conkey[1] JOIN pg_catalog.pg_attribute ta ON ta.attrelid = con.confrelid AND ta.attnum = con.confkey[1] WHERE con.contype = 'f' AND fn.nspname NOT IN ('pg_catalog', 'information_schema') ORDER BY fn.nspname, fc.relname, con.conname LIMIT 500;"
+    let results = conn.simple_query(sql)?
+    let out: Vec<ForeignKeyInfo> = []
+    if results.is_empty() {
+        return out
+    }
+    let .Some(res) = results.get_view(0) else { return out }
+    for r_ix in 0..res.rows.len() {
+        let .Some(cols) = res.rows.get_view(r_ix) else { continue }
+        if cols.len() < 7 {
+            continue
+        }
+        out.push(ForeignKeyInfo {
+            constraint_name: format_cell(cols.get_cloned(0) ?? Option.None),
+            from_schema: format_cell(cols.get_cloned(1) ?? Option.None),
+            from_table: format_cell(cols.get_cloned(2) ?? Option.None),
+            from_col: format_cell(cols.get_cloned(3) ?? Option.None),
+            to_schema: format_cell(cols.get_cloned(4) ?? Option.None),
+            to_table: format_cell(cols.get_cloned(5) ?? Option.None),
+            to_col: format_cell(cols.get_cloned(6) ?? Option.None),
+        })
+    }
+    out
+}
+
+pub fn build_fk_join_sql(fk: ForeignKeyInfo, limit: u64) -> str fails { pg.Error } {
+    let fs = pg.quote_ident(fk.from_schema)?
+    let ft = pg.quote_ident(fk.from_table)?
+    let fc = pg.quote_ident(fk.from_col)?
+    let ts = pg.quote_ident(fk.to_schema)?
+    let tt = pg.quote_ident(fk.to_table)?
+    let tc = pg.quote_ident(fk.to_col)?
+    "SELECT a.*, b.* FROM $fs.$ft a JOIN $ts.$tt b ON a.$fc = b.$tc LIMIT $limit;"
+}
+
 pub fn run_query(mut conn: pg.Conn, sql: str) -> GridData needs { std.sys.Net, std.sys.Poll, std.sys.Clock, tls.Tls } fails { pg.Error } {
     let t0 = std.sys.Clock.now()
     let results = conn.simple_query(sql)?
