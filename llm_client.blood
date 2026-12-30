@@ -104,6 +104,12 @@ pub fn nl_to_sql(cfg: LlmConfig, prompt: str, schema_ctx: str) -> str needs { ht
     }
     let opts = http.RequestOptions {
         bearer: bearer,
+        timeout: .Some(http.ClientTimeout {
+            connect_ms: 15_000,
+            headers_ms: 300_000,
+            total_ms: 300_000,
+            idle_ms: 120_000,
+        }),
     }
 
     let url = normalize_chat_endpoint(cfg.endpoint)
