@@ -1010,24 +1010,27 @@ pub fn draw(s: AppState, mut v: ui.View<Msg>) {
             v.field("url", "postgres://user:pass@host:5432/db", s.url, ui.FieldSpec { w: .Fill, h: .Fixed { pt: 34.0 }, style: bg_field }, { move val => Msg.SetUrl(move val) })
             v.key(.Tab, ui.Mods {}, Msg.FocusTarget("nl"))
             let conn_sym = if s.connected { "bolt.slash.fill" } else { "bolt.fill" }
+            let conn_lbl = if s.connected { "Disconnect" } else { "Connect" }
             let conn_st = if s.connected { btn_secondary } else { btn_primary }
             let conn_txt = if s.connected { txt_ink } else { txt_on_dark }
-            icon_btn(mut v, "conn_btn", conn_sym, conn_st, conn_txt, Msg.ConnectOrDisconnect)
+            icon_pill_btn(mut v, "conn_btn", conn_sym, conn_lbl, conn_st, conn_txt, conn_txt, Msg.ConnectOrDisconnect)
             let llm_st = if s.show_llm_config { btn_iris } else { btn_secondary }
             let llm_txt = if s.show_llm_config { txt_iris } else { txt_ink }
-            icon_btn(mut v, "llm_cfg_btn", "cpu", llm_st, llm_txt, Msg.ToggleLlmConfig)
+            icon_pill_btn(mut v, "llm_cfg_btn", "cpu", "LLM", llm_st, llm_txt, llm_txt, Msg.ToggleLlmConfig)
             let er_sym = if s.show_er { "terminal" } else { "point.3.connected.trianglepath.dotted" }
+            let er_lbl = if s.show_er { "Query" } else { "ER" }
             let er_st = if s.show_er { btn_sky } else { btn_secondary }
             let er_txt = if s.show_er { txt_sky } else { txt_ink }
-            icon_btn(mut v, "er_btn", er_sym, er_st, er_txt, Msg.ToggleErView)
-            icon_btn(mut v, "reindex_btn", "arrow.triangle.2.circlepath", btn_secondary, txt_ink, Msg.ReindexRag)
+            icon_pill_btn(mut v, "er_btn", er_sym, er_lbl, er_st, er_txt, er_txt, Msg.ToggleErView)
+            icon_pill_btn(mut v, "reindex_btn", "arrow.triangle.2.circlepath", "Re-index", btn_secondary, txt_ink, txt_ink, Msg.ReindexRag)
             icon_btn(mut v, "onboard_btn", "slider.horizontal.3", btn_secondary, txt_ink, Msg.OpenOnboarding)
             v.row("rag_pill", ui.Box { w: .Hug, h: .Hug, gap: 5.0, align: .Center, style: badge_iris }) { mut v =>
                 sym_icon(mut v, "rag_ic", "sparkles", 12.0, txt_iris)
-                v.text("rag_badge", "${s.tables.len()}", txt_iris)
+                v.text("rag_badge", "RAG ${s.tables.len()}", txt_iris)
             }
-            v.row("status_pill", ui.Box { w: .Hug, h: .Hug, align: .Center, style: if s.connected { badge_mint } else { badge_off } }) { mut v =>
-                sym_icon(mut v, "status_ic", if s.connected { "checkmark.circle.fill" } else { "circle.dotted" }, 13.0, if s.connected { txt_mint } else { txt_muted })
+            v.row("status_pill", ui.Box { w: .Hug, h: .Hug, gap: 5.0, align: .Center, style: if s.connected { badge_mint } else { badge_off } }) { mut v =>
+                sym_icon(mut v, "status_ic", if s.connected { "checkmark.circle.fill" } else { "circle.dotted" }, 12.0, if s.connected { txt_mint } else { txt_muted })
+                v.text("status_lbl", if s.connected { "Live" } else { "Offline" }, if s.connected { txt_mint } else { txt_muted })
             }
         }
 
@@ -1271,8 +1274,8 @@ pub fn draw(s: AppState, mut v: ui.View<Msg>) {
                         sym_icon(mut v, "ai_ic", "sparkles", 15.0, txt_iris)
                         v.field("nl_input", "Ask in plain English (Schema RAG)", s.prompt, ui.FieldSpec { w: .Fill, h: .Fixed { pt: 36.0 }, style: bg_field }, { move val => Msg.SetPrompt(move val) })
                         v.key(.Tab, ui.Mods {}, Msg.FocusTarget("sql0"))
-                        icon_btn(mut v, "ai_sql_btn", "wand.and.stars", btn_secondary, txt_ink, Msg.AskAiSql)
-                        icon_pill_btn(mut v, "ai_run_btn", "play.fill", "AI", btn_iris, txt_iris, txt_iris, Msg.AskAiAndRun)
+                        icon_pill_btn(mut v, "ai_sql_btn", "wand.and.stars", "Generate", btn_secondary, txt_ink, txt_ink, Msg.AskAiSql)
+                        icon_pill_btn(mut v, "ai_run_btn", "play.fill", "Ask & Run", btn_iris, txt_iris, txt_iris, Msg.AskAiAndRun)
                     }
                 }
 
@@ -1303,16 +1306,16 @@ pub fn draw(s: AppState, mut v: ui.View<Msg>) {
                 v.col("sql_card", ui.Box { w: .Fill, h: .Hug, gap: 8.0, style: bg_card }) { mut v =>
                     v.row("sql_actions", ui.Box { w: .Fill, h: .Hug, gap: 8.0, align: .Center }) { mut v =>
                         sym_icon(mut v, "sql_ic", "terminal", 14.0, txt_ink)
-                        v.text("sql_lbl", "${sql_lines.len()}L", txt_muted)
+                        v.text("sql_lbl", "SQL (${sql_lines.len()}L)", txt_section)
                         if s.sql_risk is .Destructive(_) {
-                            icon_pill_btn(mut v, "confirm_run_btn", "exclamationmark.triangle.fill", "Run", btn_danger, txt_on_dark, txt_on_dark, Msg.ForceRunQuery)
+                            icon_pill_btn(mut v, "confirm_run_btn", "exclamationmark.triangle.fill", "Confirm & Run", btn_danger, txt_on_dark, txt_on_dark, Msg.ForceRunQuery)
                         } else {
-                            icon_btn(mut v, "run_btn", "play.fill", btn_primary, txt_on_dark, Msg.RunQuery)
+                            icon_pill_btn(mut v, "run_btn", "play.fill", "Run", btn_primary, txt_on_dark, txt_on_dark, Msg.RunQuery)
                         }
-                        icon_btn(mut v, "fmt_sql_btn", "text.alignleft", btn_secondary, txt_ink, Msg.FormatSql)
-                        icon_btn(mut v, "p_ver", "info.circle", btn_secondary, txt_ink, Msg.PresetVersion)
-                        icon_btn(mut v, "p_tbl", "tablecells", btn_secondary, txt_ink, Msg.PresetTables)
-                        icon_btn(mut v, "p_act", "waveform.path.ecg", btn_secondary, txt_ink, Msg.PresetActivity)
+                        icon_pill_btn(mut v, "fmt_sql_btn", "text.alignleft", "Format", btn_secondary, txt_ink, txt_ink, Msg.FormatSql)
+                        icon_pill_btn(mut v, "p_ver", "info.circle", "Version", btn_secondary, txt_ink, txt_ink, Msg.PresetVersion)
+                        icon_pill_btn(mut v, "p_tbl", "tablecells", "Schemas", btn_secondary, txt_ink, txt_ink, Msg.PresetTables)
+                        icon_pill_btn(mut v, "p_act", "waveform.path.ecg", "Activity", btn_secondary, txt_ink, txt_ink, Msg.PresetActivity)
                     }
                     v.col("sql_area", ui.Box { w: .Fill, h: .Hug, min_h: 112.0, max_h: 210.0, gap: 2.0, style: bg_sql_area }) { mut v =>
                         v.on_input(|move ev| {
