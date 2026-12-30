@@ -458,7 +458,7 @@ pub fn draw(s: AppState, mut v: ui.View<Msg>) {
     let bg_root = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(0xF4F5F0, 1.0)) })
     let bg_nav = v.style(ui.Style {
         bg: .Some(ui.Color.from_rgb(0xF4F5F0, 1.0)),
-        pad: ui.Insets.xy(16.0, 10.0),
+        pad: ui.Insets { left: 82.0, top: 10.0, right: 16.0, bottom: 10.0, specified: true },
         border_w: 1.0,
         border: .Some(ui.Color.from_rgb(0xCFD5CA, 1.0)),
     })
