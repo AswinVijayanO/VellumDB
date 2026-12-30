@@ -92,19 +92,19 @@ fn sync_schema_and_rag(mut s: AppState, mut conn: pg.Conn) needs { std.sys.Net, 
                     row_estimate: rt.row_estimate,
                 })
             }
-            let idx = index_schema(rich_tables.view_of())
-            let n = tbls.len()
             let fks = try { fetch_foreign_keys(mut conn)? }
             let fk_list: Vec<ForeignKeyInfo> = match move fks {
                 .Ok(list) => move list
                 .Err(_) => []
             }
             let fk_count = fk_list.len()
+            let idx = index_schema_with_fks(rich_tables.view_of(), fk_list.view_of())
+            let n = tbls.len()
             s.tables = move tbls
             s.rich_tables = move rich_tables
             s.foreign_keys = move fk_list
             s.schema_index = move idx
-            s.rag_status = "Schema RAG: $n tables vectorized"
+            s.rag_status = "Schema RAG: $n tables · $fk_count FKs"
             s.status = "Connected · $n tables · $fk_count relationships"
         }
         .Err(e) => {
@@ -171,7 +171,7 @@ fn do_run_query(mut s: AppState, mut conn_slot: Option<pg.Conn>) needs { std.sys
 }
 
 fn do_ask_ai(mut s: AppState, mut conn_slot: Option<pg.Conn>, run_after: bool) needs { http.Client, std.sys.Net, std.sys.Poll, std.sys.Clock, tls.Tls } {
-    let (rag_ctx, rag_summary) = build_rag_prompt_context(s.schema_index, s.prompt, 5)
+    let (rag_ctx, rag_summary) = build_rag_prompt_context(s.schema_index, s.prompt, 12)
     s.rag_status = rag_summary.clone()
     let res = try { nl_to_sql(s.llm, s.prompt, rag_ctx)? }
     match move res {

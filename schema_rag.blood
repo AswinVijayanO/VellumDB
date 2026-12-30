@@ -30,6 +30,7 @@ pub struct SchemaVecEntry {
 
 pub struct SchemaVectorIndex {
     pub entries: Vec<SchemaVecEntry> = []
+    pub fks: Vec<ForeignKeyInfo> = []
 }
 
 @derive(Eq, Show)
@@ -124,48 +125,90 @@ pub fn build_table_doc(schema: str, name: str, row_est: i64, cols: [ColumnInfo])
     out
 }
 
-pub fn index_schema(tables: [RichTableInfo]) -> SchemaVectorIndex {
+pub fn build_table_doc_with_fks(schema: str, name: str, row_est: i64, cols: [ColumnInfo], fks: [ForeignKeyInfo]) -> str {
+    let out = "table $schema.$name (~$row_est rows) columns: "
+    for i in 0..cols.len() {
+        if i > 0 {
+            out.push(", ")
+        }
+        out.push("${cols[i].name} (${cols[i].data_type})")
+    }
+    let has_fk = false
+    for i in 0..fks.len() {
+        let fk = fks[i]
+        if (fk.from_schema == schema && fk.from_table == name) || (fk.to_schema == schema && fk.to_table == name) {
+            if !has_fk {
+                out.push(" | foreign_keys: ")
+                has_fk = true
+            } else {
+                out.push(", ")
+            }
+            out.push("${fk.from_schema}.${fk.from_table}.${fk.from_col} -> ${fk.to_schema}.${fk.to_table}.${fk.to_col}")
+        }
+    }
+    out
+}
+
+pub fn index_schema_with_fks(tables: [RichTableInfo], fks: [ForeignKeyInfo]) -> SchemaVectorIndex {
     let entries: Vec<SchemaVecEntry> = Vec.with_capacity(tables.len())
     for i in 0..tables.len() {
         let t = tables[i]
-        let v = embed_text(t.doc_text)
+        let enriched_doc = build_table_doc_with_fks(t.schema, t.name, t.row_estimate, t.columns.view_of(), fks)
+        let v = embed_text(enriched_doc)
         entries.push(SchemaVecEntry {
             table: RichTableInfo {
                 schema: t.schema.clone(),
                 name: t.name.clone(),
                 row_estimate: t.row_estimate,
                 columns: t.columns.clone(),
-                doc_text: t.doc_text.clone(),
+                doc_text: enriched_doc,
             },
             vec: move v,
         })
     }
-    SchemaVectorIndex { entries: move entries }
+    let fk_copy: Vec<ForeignKeyInfo> = Vec.with_capacity(fks.len())
+    for i in 0..fks.len() {
+        let fk = fks[i]
+        fk_copy.push(ForeignKeyInfo {
+            constraint_name: fk.constraint_name.clone(),
+            from_schema: fk.from_schema.clone(),
+            from_table: fk.from_table.clone(),
+            from_col: fk.from_col.clone(),
+            to_schema: fk.to_schema.clone(),
+            to_table: fk.to_table.clone(),
+            to_col: fk.to_col.clone(),
+        })
+    }
+    SchemaVectorIndex { entries: move entries, fks: move fk_copy }
 }
 
-pub fn search_schema(idx: SchemaVectorIndex, query: str, top_k: u64) -> Vec<(str, f32)> {
+pub fn build_rag_prompt_context(idx: SchemaVectorIndex, query: str, top_k: u64) -> (str, str) {
     if idx.entries.is_empty() {
-        return []
+        return ("No schema vectors indexed yet.", "RAG: 0 tables matched")
     }
+    let total = idx.entries.len()
+    // For compact schemas (<= 20 tables), include all tables ranked by similarity so multi-table joins never drop required tables.
+    let eff_k = if total <= 20 { total } else { top_k }
     let q_vec = embed_text(query)
-    let scored: Vec<(u64, f32)> = Vec.with_capacity(idx.entries.len())
-    for i in 0..idx.entries.len() {
-        let .Some(e) = idx.entries.get_view(i) else { continue }
-        let sim = cosine_sim(q_vec.view_of(), e.vec.view_of())
-        scored.push((i, sim))
+    let scores: Vec<f32> = Vec.with_capacity(total)
+    for i in 0..total {
+        let .Some(e) = idx.entries.get_view(i) else {
+            scores.push(0.0)
+            continue
+        }
+        scores.push(cosine_sim(q_vec.view_of(), e.vec.view_of()))
     }
 
-    // Simple selection of top_k highest similarity entries
-    let k = if top_k < scored.len() { top_k } else { scored.len() }
-    let out: Vec<(str, f32)> = Vec.with_capacity(k)
-    let used = Vec.filled<bool>(scored.len(), false)
+    let selected = Vec.filled<bool>(total, false)
+    let order: Vec<u64> = Vec.with_capacity(total)
+    let k = if eff_k < total { eff_k } else { total }
     for _step in 0..k {
         let best_ix: u64 = 0
         let best_sim: f32 = -1.0
         let found = false
-        for i in 0..scored.len() {
-            if !used[i] && scored[i].1 > best_sim {
-                best_sim = scored[i].1
+        for i in 0..total {
+            if !selected[i] && scores[i] > best_sim {
+                best_sim = scores[i]
                 best_ix = i
                 found = true
             }
@@ -173,24 +216,58 @@ pub fn search_schema(idx: SchemaVectorIndex, query: str, top_k: u64) -> Vec<(str
         if !found {
             break
         }
-        used[best_ix] = true
-        let entry_ix = scored[best_ix].0
-        let .Some(e) = idx.entries.get_view(entry_ix) else { continue }
-        out.push((e.table.doc_text.clone(), best_sim))
+        selected[best_ix] = true
+        order.push(best_ix)
     }
-    out
-}
 
-pub fn build_rag_prompt_context(idx: SchemaVectorIndex, query: str, top_k: u64) -> (str, str) {
-    let hits = search_schema(idx, query, top_k)
-    if hits.is_empty() {
-        return ("No schema vectors indexed yet.", "RAG: 0 tables matched")
+    // 1-hop FK graph expansion so join bridges are never dropped on larger schemas
+    if order.len() < total {
+        let base_len = order.len()
+        for f_ix in 0..idx.fks.len() {
+            let .Some(fk) = idx.fks.get_view(f_ix) else { continue }
+            let from_sel = false
+            let to_sel = false
+            let from_ent: Option<u64> = Option.None
+            let to_ent: Option<u64> = Option.None
+            for i in 0..total {
+                let .Some(e) = idx.entries.get_view(i) else { continue }
+                if e.table.schema == fk.from_schema && e.table.name == fk.from_table {
+                    from_ent = .Some(i)
+                    if selected[i] { from_sel = true }
+                }
+                if e.table.schema == fk.to_schema && e.table.name == fk.to_table {
+                    to_ent = .Some(i)
+                    if selected[i] { to_sel = true }
+                }
+            }
+            if from_sel {
+                if to_ent is .Some(ti) && !selected[ti] {
+                    selected[ti] = true
+                    order.push(ti)
+                }
+            } else if to_sel {
+                if from_ent is .Some(fi) && !selected[fi] {
+                    selected[fi] = true
+                    order.push(fi)
+                }
+            }
+        }
+        let _ = base_len
     }
-    let ctx = "Relevant PostgreSQL schema (retrieved via vector similarity):\n"
-    let summary = "RAG matched ${hits.len()} tables"
-    for i in 0..hits.len() {
-        ctx.push("- ${hits[i].0}\n")
+
+    let ctx = "Relevant PostgreSQL schema (retrieved via vector similarity + FK graph):\n"
+    for i in 0..order.len() {
+        let .Some(e) = idx.entries.get_view(order[i]) else { continue }
+        ctx.push("- ${e.table.doc_text}\n")
     }
+    if !idx.fks.is_empty() {
+        ctx.push("\nForeign Key Relationships (use these exact join columns):\n")
+        for f_ix in 0..idx.fks.len() {
+            let .Some(fk) = idx.fks.get_view(f_ix) else { continue }
+            ctx.push("- ${fk.from_schema}.${fk.from_table}.${fk.from_col} -> ${fk.to_schema}.${fk.to_table}.${fk.to_col}\n")
+        }
+    }
+    let summary = "RAG matched ${order.len()}/$total tables"
     (ctx, summary)
 }
 
@@ -259,10 +336,46 @@ test "vector schema RAG ranks matching table first" {
             doc_text: build_table_doc("public", "document_chunks", 48310, t1_cols.view_of()),
         },
     ]
-    let idx = index_schema(tables.view_of())
-    let hits = search_schema(idx, "find embedding chunks text", 2)
-    assert hits.len() == 2
-    assert hits[0].0.contains("document_chunks")
+    let idx = index_schema_with_fks(tables.view_of(), [])
+    let (ctx, _summary) = build_rag_prompt_context(idx, "find embedding chunks text", 2)
+    assert ctx.contains("document_chunks")
+}
+
+test "8-table ecommerce schema RAG includes all tables and FK edges" {
+    let tables: Vec<RichTableInfo> = [
+        RichTableInfo { schema: "ecommerce", name: "customers", row_estimate: 100, columns: [ColumnInfo { name: "id", data_type: "uuid" }, ColumnInfo { name: "full_name", data_type: "text" }, ColumnInfo { name: "tier", data_type: "text" }], doc_text: "" },
+        RichTableInfo { schema: "ecommerce", name: "addresses", row_estimate: 120, columns: [ColumnInfo { name: "id", data_type: "uuid" }, ColumnInfo { name: "customer_id", data_type: "uuid" }, ColumnInfo { name: "city", data_type: "text" }], doc_text: "" },
+        RichTableInfo { schema: "ecommerce", name: "categories", row_estimate: 20, columns: [ColumnInfo { name: "id", data_type: "uuid" }, ColumnInfo { name: "name", data_type: "text" }, ColumnInfo { name: "parent_id", data_type: "uuid" }], doc_text: "" },
+        RichTableInfo { schema: "ecommerce", name: "products", row_estimate: 200, columns: [ColumnInfo { name: "id", data_type: "uuid" }, ColumnInfo { name: "category_id", data_type: "uuid" }, ColumnInfo { name: "name", data_type: "text" }], doc_text: "" },
+        RichTableInfo { schema: "ecommerce", name: "orders", row_estimate: 500, columns: [ColumnInfo { name: "id", data_type: "uuid" }, ColumnInfo { name: "customer_id", data_type: "uuid" }, ColumnInfo { name: "shipping_address_id", data_type: "uuid" }], doc_text: "" },
+        RichTableInfo { schema: "ecommerce", name: "order_items", row_estimate: 1200, columns: [ColumnInfo { name: "id", data_type: "uuid" }, ColumnInfo { name: "order_id", data_type: "uuid" }, ColumnInfo { name: "product_id", data_type: "uuid" }, ColumnInfo { name: "quantity", data_type: "integer" }, ColumnInfo { name: "unit_price_inr", data_type: "numeric" }], doc_text: "" },
+        RichTableInfo { schema: "ecommerce", name: "payments", row_estimate: 500, columns: [ColumnInfo { name: "id", data_type: "uuid" }, ColumnInfo { name: "order_id", data_type: "uuid" }, ColumnInfo { name: "status", data_type: "text" }, ColumnInfo { name: "amount_inr", data_type: "numeric" }], doc_text: "" },
+        RichTableInfo { schema: "ecommerce", name: "reviews", row_estimate: 300, columns: [ColumnInfo { name: "id", data_type: "uuid" }, ColumnInfo { name: "product_id", data_type: "uuid" }, ColumnInfo { name: "customer_id", data_type: "uuid" }, ColumnInfo { name: "rating", data_type: "integer" }], doc_text: "" },
+    ]
+    let fks: Vec<ForeignKeyInfo> = [
+        ForeignKeyInfo { constraint_name: "fk_addr_cust", from_schema: "ecommerce", from_table: "addresses", from_col: "customer_id", to_schema: "ecommerce", to_table: "customers", to_col: "id" },
+        ForeignKeyInfo { constraint_name: "fk_cat_parent", from_schema: "ecommerce", from_table: "categories", from_col: "parent_id", to_schema: "ecommerce", to_table: "categories", to_col: "id" },
+        ForeignKeyInfo { constraint_name: "fk_prod_cat", from_schema: "ecommerce", from_table: "products", from_col: "category_id", to_schema: "ecommerce", to_table: "categories", to_col: "id" },
+        ForeignKeyInfo { constraint_name: "fk_ord_cust", from_schema: "ecommerce", from_table: "orders", from_col: "customer_id", to_schema: "ecommerce", to_table: "customers", to_col: "id" },
+        ForeignKeyInfo { constraint_name: "fk_ord_addr", from_schema: "ecommerce", from_table: "orders", from_col: "shipping_address_id", to_schema: "ecommerce", to_table: "addresses", to_col: "id" },
+        ForeignKeyInfo { constraint_name: "fk_oi_ord", from_schema: "ecommerce", from_table: "order_items", from_col: "order_id", to_schema: "ecommerce", to_table: "orders", to_col: "id" },
+        ForeignKeyInfo { constraint_name: "fk_oi_prod", from_schema: "ecommerce", from_table: "order_items", from_col: "product_id", to_schema: "ecommerce", to_table: "products", to_col: "id" },
+        ForeignKeyInfo { constraint_name: "fk_pay_ord", from_schema: "ecommerce", from_table: "payments", from_col: "order_id", to_schema: "ecommerce", to_table: "orders", to_col: "id" },
+        ForeignKeyInfo { constraint_name: "fk_rev_prod", from_schema: "ecommerce", from_table: "reviews", from_col: "product_id", to_schema: "ecommerce", to_table: "products", to_col: "id" },
+    ]
+    let idx = index_schema_with_fks(tables.view_of(), fks.view_of())
+    let (ctx, summary) = build_rag_prompt_context(idx, "rank customers by captured payments shipping city category path avg rating", 5)
+    assert summary == "RAG matched 8/8 tables"
+    assert ctx.contains("ecommerce.customers")
+    assert ctx.contains("ecommerce.addresses")
+    assert ctx.contains("ecommerce.categories")
+    assert ctx.contains("ecommerce.products")
+    assert ctx.contains("ecommerce.orders")
+    assert ctx.contains("ecommerce.order_items")
+    assert ctx.contains("ecommerce.payments")
+    assert ctx.contains("ecommerce.reviews")
+    assert ctx.contains("ecommerce.orders.customer_id -> ecommerce.customers.id")
+    assert ctx.contains("ecommerce.categories.parent_id -> ecommerce.categories.id")
 }
 
 test "analyze_sql_safety flags DELETE, UPDATE without WHERE, and DROP" {

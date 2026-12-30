@@ -86,7 +86,7 @@ pub fn nl_to_sql(cfg: LlmConfig, prompt: str, schema_ctx: str) -> str needs { ht
         fail .EmptyPrompt
     }
 
-    let sys_prompt = "You are a PostgreSQL SQL expert. Return ONLY a single valid PostgreSQL query with no markdown fences and no explanation.\n$schema_ctx"
+    let sys_prompt = "You are a PostgreSQL SQL expert. Return ONLY a single valid PostgreSQL query (or SET search_path + WITH/SELECT) with no markdown fences and no explanation.\nStrict rules:\n1. Use ONLY exact table and column names present in the schema below — never invent columns (e.g. check which table owns customer_id).\n2. Use the exact Foreign Key Relationships listed below for all JOINs.\n3. NEVER stub requested output columns with NULL or hardcoded literals — compute every requested metric using CTEs, JOINs, aggregations, and window functions (DENSE_RANK, RANK).\n4. For self-referencing hierarchies (e.g. parent_id -> id), use WITH RECURSIVE.\n5. Always schema-qualify tables (e.g. ecommerce.orders) or start with SET search_path TO <schema>;.\n\n$schema_ctx"
     let msgs: Vec<ChatMsg> = [
         ChatMsg { role: "system", content: sys_prompt },
         ChatMsg { role: "user", content: clean_prompt },
