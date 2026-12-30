@@ -899,14 +899,14 @@ pub fn draw(s: AppState, mut v: ui.View<Msg>) {
         border: .Some(ui.Color.from_rgb(0x18190F, 0.35)),
     })
     let btn_iris = v.style(ui.Style {
-        bg: .Some(ui.Color.from_rgb(0xFF9D00, 1.0)),
-        hover_bg: .Some(ui.Color.from_rgb(0xFFA924, 1.0)),
-        pressed_bg: .Some(ui.Color.from_rgb(0xE08A00, 1.0)),
+        bg: .Some(ui.Color.from_rgb(0xE58D19, 1.0)),
+        hover_bg: .Some(ui.Color.from_rgb(0xED9B2B, 1.0)),
+        pressed_bg: .Some(ui.Color.from_rgb(0xCC7A10, 1.0)),
         pad: ui.Insets.xy(14.0, 8.0),
         radius: 8.0,
         corners: .Rounded,
         border_w: 1.0,
-        border: .Some(ui.Color.from_rgb(0x18190F, 0.45)),
+        border: .Some(ui.Color.from_rgb(0x18190F, 0.35)),
     })
     let btn_danger = v.style(ui.Style {
         bg: .Some(ui.Color.from_rgb(0xC94A29, 1.0)),
@@ -931,7 +931,7 @@ pub fn draw(s: AppState, mut v: ui.View<Msg>) {
 
     // Daylight Sun-Dot Index Tag & Muted Pills
     let tag_num = v.style(ui.Style {
-        bg: .Some(ui.Color.from_rgb(0xFF9D00, 1.0)),
+        bg: .Some(ui.Color.from_rgb(0xE58D19, 1.0)),
         pad: ui.Insets.xy(8.0, 5.0),
         border_w: 1.0,
         border: .Some(ui.Color.from_rgb(0x18190F, 1.0)),
@@ -964,12 +964,12 @@ pub fn draw(s: AppState, mut v: ui.View<Msg>) {
         border: .Some(ui.Color.from_rgb(0xD1C9C3, 1.0)),
     })
 
-    // Typography (face 2 = Georgia Serif for calm editorial headings & brand)
-    let txt_hero = v.style(ui.Style { color: .Some(ui.Color.from_rgb(0x18190F, 1.0)), font: ui.Font.sized(26.0, 2) })
-    let txt_brand_serif = v.style(ui.Style { color: .Some(ui.Color.from_rgb(0x18190F, 1.0)), font: ui.Font.sized(15.0, 2) })
+    // Typography (FACE_USER = Georgia Serif for calm editorial headings & brand)
+    let txt_hero = v.style(ui.Style { color: .Some(ui.Color.from_rgb(0x18190F, 1.0)), font: ui.Font.sized(26.0, ui.FACE_USER) })
+    let txt_brand_serif = v.style(ui.Style { color: .Some(ui.Color.from_rgb(0x18190F, 1.0)), font: ui.Font.sized(16.0, ui.FACE_USER) })
     let txt_ink = v.style(ui.Style { color: .Some(ui.Color.from_rgb(0x18190F, 1.0)), font: ui.Font.sized(13.0, 1) })
     let txt_on_dark = v.style(ui.Style { color: .Some(ui.Color.from_rgb(0xFAF5F2, 1.0)), font: ui.Font.sized(13.0, 1) })
-    let txt_section = v.style(ui.Style { color: .Some(ui.Color.from_rgb(0x18190F, 1.0)), font: ui.Font.sized(15.0, 2) })
+    let txt_section = v.style(ui.Style { color: .Some(ui.Color.from_rgb(0x18190F, 1.0)), font: ui.Font.sized(15.0, ui.FACE_USER) })
     let txt_muted = v.style(ui.Style { color: .Some(ui.Color.from_rgb(0x6F6C63, 1.0)), font: ui.Font.sized(12.0, 0) })
     let txt_mint = v.style(ui.Style { color: .Some(ui.Color.from_rgb(0x9A5F00, 1.0)), font: ui.Font.sized(12.0, 1) })
     let txt_sky = v.style(ui.Style { color: .Some(ui.Color.from_rgb(0x18190F, 1.0)), font: ui.Font.sized(12.0, 1) })
@@ -979,7 +979,7 @@ pub fn draw(s: AppState, mut v: ui.View<Msg>) {
     let txt_cell = v.style(ui.Style { color: .Some(ui.Color.from_rgb(0x18190F, 1.0)), font: ui.Font.sized(12.0, 0) })
     let txt_dark_hdr = v.style(ui.Style { color: .Some(ui.Color.from_rgb(0xFAF5F2, 1.0)), font: ui.Font.sized(12.0, 1) })
     let txt_dark_muted = v.style(ui.Style { color: .Some(ui.Color.from_rgb(0x9E9A8F, 1.0)), font: ui.Font.sized(11.0, 0) })
-    let txt_dark_fk = v.style(ui.Style { color: .Some(ui.Color.from_rgb(0xFF9D00, 1.0)), font: ui.Font.sized(12.0, 1) })
+    let txt_dark_fk = v.style(ui.Style { color: .Some(ui.Color.from_rgb(0xE58D19, 1.0)), font: ui.Font.sized(12.0, 1) })
 
     // Onboarding screen
     if !s.onboarded {
@@ -1074,10 +1074,10 @@ pub fn draw(s: AppState, mut v: ui.View<Msg>) {
 
         // Tier 2: Single-Line Connection Header (Status group left | Masked/Editable URL | Actions right)
         let bg_conn_bar = v.style(ui.Style {
-            bg: .Some(ui.Color.from_rgb(0xFFFFFF, 1.0)),
+            bg: .Some(ui.Color.from_rgb(0xFFFDFB, 1.0)),
             pad: ui.Insets.xy(16.0, 8.0),
             border_w: 1.0,
-            border: .Some(ui.Color.from_rgb(0xCFD5CA, 1.0)),
+            border: .Some(ui.Color.from_rgb(0xD1C9C3, 1.0)),
         })
         v.row("conn_bar", ui.Box { w: .Fill, h: .Hug, gap: 8.0, align: .Center, style: bg_conn_bar }) { mut v =>
             v.row("status_pill", ui.Box { w: .Hug, h: .Hug, gap: 5.0, align: .Center, style: if s.connected { badge_mint } else { badge_off } }) { mut v =>
@@ -1119,20 +1119,20 @@ pub fn draw(s: AppState, mut v: ui.View<Msg>) {
         v.row("body", ui.Box { w: .Fill, h: .Fill, gap: 0.0 }) { mut v =>
             // Left sidebar: Explorer with Search Filter + Active Selection + Clean Row Counts
             let btn_tree_hdr = v.style(ui.Style {
-                bg: .Some(ui.Color.from_rgb(0xECEEE7, 1.0)),
-                hover_bg: .Some(ui.Color.from_rgb(0xE2E5DC, 1.0)),
+                bg: .Some(ui.Color.from_rgb(0xE8DFD7, 1.0)),
+                hover_bg: .Some(ui.Color.from_rgb(0xDED3C9, 1.0)),
                 pad: ui.Insets.xy(8.0, 5.0),
                 radius: 4.0,
                 corners: .Rounded,
             })
             let btn_tbl_active = v.style(ui.Style {
-                bg: .Some(ui.Color.from_rgb(0xFFF3DB, 1.0)),
-                hover_bg: .Some(ui.Color.from_rgb(0xFFE7B8, 1.0)),
+                bg: .Some(ui.Color.from_rgb(0xF7EAD6, 1.0)),
+                hover_bg: .Some(ui.Color.from_rgb(0xF2DFC2, 1.0)),
                 pad: ui.Insets.xy(10.0, 8.0),
                 radius: 0.0,
                 corners: .Sharp,
                 border_w: 1.0,
-                border: .Some(ui.Color.from_rgb(0xFF9D00, 0.7)),
+                border: .Some(ui.Color.from_rgb(0xE58D19, 0.8)),
             })
             let filter_lower = std.text.ascii_lower_str(s.explorer_filter.trim())
             v.col("sidebar", ui.Box { w: .Fixed { pt: 268.0 }, h: .Fill, gap: 8.0, style: bg_sidebar }) { mut v =>
@@ -1236,10 +1236,10 @@ pub fn draw(s: AppState, mut v: ui.View<Msg>) {
                                 v.stack("er_stack", ui.Box { w: .Fixed { pt: layout.canvas_w }, h: .Fixed { pt: layout.canvas_h } }) { mut v =>
                                     let edges_for_paint = layout.edges.clone()
                                     v.canvas("er_wires", ui.Size { w: layout.canvas_w, h: layout.canvas_h }, { mut ctx, _t =>
-                                        let st_edge = ui.canvas.StrokeStyle { width: 1.75, ink: ui.Color.from_rgb(0xA6B0A9, 0.85) }
-                                        let st_self = ui.canvas.StrokeStyle { width: 1.75, ink: ui.Color.from_rgb(0xD8E8FF, 0.9) }
-                                        let arrow_ink = ui.Color.from_rgb(0xD8FF4B, 0.95)
-                                        let self_ink = ui.Color.from_rgb(0xD8E8FF, 0.95)
+                                        let st_edge = ui.canvas.StrokeStyle { width: 1.75, ink: ui.Color.from_rgb(0xB5ABA0, 0.85) }
+                                        let st_self = ui.canvas.StrokeStyle { width: 1.75, ink: ui.Color.from_rgb(0xE8C496, 0.9) }
+                                        let arrow_ink = ui.Color.from_rgb(0xE58D19, 0.95)
+                                        let self_ink = ui.Color.from_rgb(0xE8C496, 0.95)
                                         for e_ix in 0..edges_for_paint.len() {
                                             let e = edges_for_paint[e_ix]
                                             let p0 = ui.canvas.Pt.new(e.from_x, e.from_y)
@@ -1352,24 +1352,24 @@ pub fn draw(s: AppState, mut v: ui.View<Msg>) {
                     }
                 }
 
-                // Unified SQL Text Area with Syntax Highlighting, Auto-Indent & Diagnostics
+                // Unified SQL Text Area with Syntax Highlighting, Auto-Indent & Diagnostics (Warm E-Paper)
                 let bg_sql_area = v.style(ui.Style {
-                    bg: .Some(ui.Color.from_rgb(0x18190F, 1.0)),
+                    bg: .Some(ui.Color.from_rgb(0xF5EFE8, 1.0)),
                     pad: ui.Insets.xy(12.0, 10.0),
                     radius: 8.0,
                     corners: .Rounded,
                     border_w: 1.0,
-                    border: .Some(ui.Color.from_rgb(if s.sql_focused { 0xFF9D00 } else { 0x36362C }, 1.0)),
+                    border: .Some(ui.Color.from_rgb(if s.sql_focused { 0xD98218 } else { 0xD1C9C3 }, 1.0)),
                 })
-                let syn_kw = v.style(ui.Style { color: .Some(ui.Color.from_rgb(0xFFE3B3, 1.0)), font: ui.Font.sized(13.0, 1) })
-                let syn_str = v.style(ui.Style { color: .Some(ui.Color.from_rgb(0xD8E8D2, 1.0)), font: ui.Font.sized(13.0, 0) })
-                let syn_num = v.style(ui.Style { color: .Some(ui.Color.from_rgb(0xE8DED8, 1.0)), font: ui.Font.sized(13.0, 0) })
-                let syn_fn = v.style(ui.Style { color: .Some(ui.Color.from_rgb(0xFF9D00, 1.0)), font: ui.Font.sized(13.0, 0) })
-                let syn_cmt = v.style(ui.Style { color: .Some(ui.Color.from_rgb(0x7C7A70, 1.0)), font: ui.Font.sized(13.0, 0) })
-                let syn_op = v.style(ui.Style { color: .Some(ui.Color.from_rgb(0xA8A49A, 1.0)), font: ui.Font.sized(13.0, 0) })
-                let syn_plain = v.style(ui.Style { color: .Some(ui.Color.from_rgb(0xFAF5F2, 1.0)), font: ui.Font.sized(13.0, 0) })
-                let syn_caret = v.style(ui.Style { color: .Some(ui.Color.from_rgb(0xFF9D00, 1.0)), font: ui.Font.sized(13.0, 1) })
-                let syn_err_ln = v.style(ui.Style { color: .Some(ui.Color.from_rgb(0xFF5A36, 1.0)), font: ui.Font.sized(12.0, 1) })
+                let syn_kw = v.style(ui.Style { color: .Some(ui.Color.from_rgb(0x9A5200, 1.0)), font: ui.Font.sized(13.0, ui.FACE_MONO) })
+                let syn_str = v.style(ui.Style { color: .Some(ui.Color.from_rgb(0x2E6649, 1.0)), font: ui.Font.sized(13.0, ui.FACE_MONO) })
+                let syn_num = v.style(ui.Style { color: .Some(ui.Color.from_rgb(0x8F4426, 1.0)), font: ui.Font.sized(13.0, ui.FACE_MONO) })
+                let syn_fn = v.style(ui.Style { color: .Some(ui.Color.from_rgb(0xB86200, 1.0)), font: ui.Font.sized(13.0, ui.FACE_MONO) })
+                let syn_cmt = v.style(ui.Style { color: .Some(ui.Color.from_rgb(0x8A8277, 1.0)), font: ui.Font.sized(13.0, ui.FACE_MONO) })
+                let syn_op = v.style(ui.Style { color: .Some(ui.Color.from_rgb(0x6F6C63, 1.0)), font: ui.Font.sized(13.0, ui.FACE_MONO) })
+                let syn_plain = v.style(ui.Style { color: .Some(ui.Color.from_rgb(0x18190F, 1.0)), font: ui.Font.sized(13.0, ui.FACE_MONO) })
+                let syn_caret = v.style(ui.Style { color: .Some(ui.Color.from_rgb(0xD98218, 1.0)), font: ui.Font.sized(13.0, ui.FACE_MONO) })
+                let syn_err_ln = v.style(ui.Style { color: .Some(ui.Color.from_rgb(0xA6361A, 1.0)), font: ui.Font.sized(12.0, ui.FACE_MONO) })
 
                 let sql_lines = split_sql_lines(s.sql)
                 let (caret_ln, caret_col) = caret_line_and_col(s.sql, s.sql_caret)
@@ -1592,7 +1592,7 @@ fn render_preview_bgra(raw_path: str, mode: str) -> u8 needs { ui.WindowHost, st
     let sh = ui.Window.open(1280.0, 820.0, "pgblood — PostgreSQL Client", .Dark, .Headless {})
     defer sh.close()
     if !sh.is_open() { return 2u8 }
-    let _ = sh.font(2u8, "Georgia", 0u8)
+    let _ = sh.font(ui.FACE_USER, "Georgia", 0u8)
     let w = ui.Scene.open<Msg>(8192, 1280.0, 820.0)
     let s = if mode == "onboard" {
         AppState {
@@ -1737,7 +1737,7 @@ pub fn main() -> u8 {
                     provide { ui.WindowHost } {
                     let r = ui.app.Runner.open<ui.app.Main, Msg>()
                     defer r.close()
-                    r.font(2u8, "Georgia", 0u8)
+                    r.font(ui.FACE_USER, "Georgia", 0u8)
                     let s = AppState {}
                     if load_saved_config() is .Some(cfg) {
                         s.onboarded = cfg.onboarded
