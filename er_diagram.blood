@@ -1,0 +1,181 @@
+namespace pgblood
+
+pub struct ErNode {
+    pub schema: str
+    pub name: str
+    pub row_estimate: i64
+    pub columns: Vec<ColumnInfo>
+    pub x: f32
+    pub y: f32
+    pub w: f32
+    pub h: f32
+}
+
+@derive(Copy)
+pub struct ErEdge {
+    pub from_x: f32
+    pub from_y: f32
+    pub to_x: f32
+    pub to_y: f32
+    pub is_self_ref: bool
+}
+
+pub struct ErLayout {
+    pub nodes: Vec<ErNode>
+    pub edges: Vec<ErEdge>
+    pub canvas_w: f32
+    pub canvas_h: f32
+}
+
+const ER_NODE_W: f32 = 260.0
+const ER_COL_PITCH: f32 = 340.0
+const ER_PAD_X: f32 = 32.0
+const ER_PAD_Y: f32 = 24.0
+const ER_HDR_H: f32 = 38.0
+const ER_ROW_H: f32 = 22.0
+const ER_CARD_PAD_B: f32 = 14.0
+const ER_ROW_GAP: f32 = 44.0
+
+fn find_col_y(node: ErNode, col_name: str) -> f32 {
+    for i in 0..node.columns.len() {
+        let .Some(c) = node.columns.get_view(i) else { continue }
+        if c.name == col_name {
+            return node.y + ER_HDR_H + (i.to_f32() + 0.5) * ER_ROW_H
+        }
+    }
+    node.y + ER_HDR_H * 0.5
+}
+
+pub fn build_er_layout(tables: [RichTableInfo], fks: [ForeignKeyInfo]) -> ErLayout {
+    if tables.is_empty() {
+        return ErLayout {
+            nodes: [],
+            edges: [],
+            canvas_w: 960.0,
+            canvas_h: 320.0,
+        }
+    }
+
+    let cols_per_row: u64 = 3
+    let nodes: Vec<ErNode> = Vec.with_capacity(tables.len())
+    let n_tables = tables.len()
+
+    // Pre-compute row heights per 3-table band so cards align cleanly
+    let cur_y: f32 = ER_PAD_Y
+    let r_start: u64 = 0
+    while r_start < n_tables {
+        let max_h: f32 = 90.0
+        for slot in 0..cols_per_row {
+            let ix = r_start + slot
+            if ix < n_tables {
+                let t = tables[ix]
+                let h = ER_HDR_H + t.columns.len().to_f32() * ER_ROW_H + ER_CARD_PAD_B
+                if h > max_h {
+                    max_h = h
+                }
+            }
+        }
+        for slot in 0..cols_per_row {
+            let ix = r_start + slot
+            if ix < n_tables {
+                let t = tables[ix]
+                let h = ER_HDR_H + t.columns.len().to_f32() * ER_ROW_H + ER_CARD_PAD_B
+                let x = ER_PAD_X + slot.to_f32() * ER_COL_PITCH
+                nodes.push(ErNode {
+                    schema: t.schema.clone(),
+                    name: t.name.clone(),
+                    row_estimate: t.row_estimate,
+                    columns: t.columns.clone(),
+                    x: x,
+                    y: cur_y,
+                    w: ER_NODE_W,
+                    h: h,
+                })
+            }
+        }
+        cur_y += max_h + ER_ROW_GAP
+        r_start += cols_per_row
+    }
+
+    let edges: Vec<ErEdge> = Vec.with_capacity(fks.len())
+    for f_ix in 0..fks.len() {
+        let fk = fks[f_ix]
+        let from_opt: Option<u64> = Option.None
+        let to_opt: Option<u64> = Option.None
+        for n_ix in 0..nodes.len() {
+            let .Some(nd) = nodes.get_view(n_ix) else { continue }
+            if nd.schema == fk.from_schema && nd.name == fk.from_table {
+                from_opt = .Some(n_ix)
+            }
+            if nd.schema == fk.to_schema && nd.name == fk.to_table {
+                to_opt = .Some(n_ix)
+            }
+        }
+        let .Some(fi) = from_opt else { continue }
+        let .Some(ti) = to_opt else { continue }
+        let .Some(fn_node) = nodes.get_view(fi) else { continue }
+        let .Some(tn_node) = nodes.get_view(ti) else { continue }
+
+        let fy = find_col_y(fn_node, fk.from_col)
+        let ty = find_col_y(tn_node, fk.to_col)
+        if fi == ti {
+            edges.push(ErEdge {
+                from_x: fn_node.x + fn_node.w,
+                from_y: fy,
+                to_x: tn_node.x + tn_node.w,
+                to_y: ty,
+                is_self_ref: true,
+            })
+        } else if fn_node.x + fn_node.w <= tn_node.x {
+            edges.push(ErEdge {
+                from_x: fn_node.x + fn_node.w,
+                from_y: fy,
+                to_x: tn_node.x,
+                to_y: ty,
+                is_self_ref: false,
+            })
+        } else if tn_node.x + tn_node.w <= fn_node.x {
+            edges.push(ErEdge {
+                from_x: fn_node.x,
+                from_y: fy,
+                to_x: tn_node.x + tn_node.w,
+                to_y: ty,
+                is_self_ref: false,
+            })
+        } else {
+            // Same column vertically: connect right-to-right with outward curve
+            edges.push(ErEdge {
+                from_x: fn_node.x + fn_node.w,
+                from_y: fy,
+                to_x: tn_node.x + tn_node.w,
+                to_y: ty,
+                is_self_ref: true,
+            })
+        }
+    }
+
+    let used_cols = if n_tables < cols_per_row { n_tables } else { cols_per_row }
+    let cw = ER_PAD_X * 2.0 + (used_cols.to_f32() - 1.0) * ER_COL_PITCH + ER_NODE_W + 60.0
+    ErLayout {
+        nodes: move nodes,
+        edges: move edges,
+        canvas_w: if cw > 980.0 { cw } else { 980.0 },
+        canvas_h: if cur_y > 400.0 { cur_y + 20.0 } else { 400.0 },
+    }
+}
+
+test "build_er_layout positions nodes and computes FK edges including self-ref" {
+    let tables: Vec<RichTableInfo> = [
+        RichTableInfo { schema: "public", name: "categories", row_estimate: 10, columns: [ColumnInfo { name: "id", data_type: "uuid" }, ColumnInfo { name: "parent_id", data_type: "uuid" }], doc_text: "" },
+        RichTableInfo { schema: "public", name: "products", row_estimate: 50, columns: [ColumnInfo { name: "id", data_type: "uuid" }, ColumnInfo { name: "category_id", data_type: "uuid" }], doc_text: "" },
+    ]
+    let fks: Vec<ForeignKeyInfo> = [
+        ForeignKeyInfo { constraint_name: "fk_cat", from_schema: "public", from_table: "categories", from_col: "parent_id", to_schema: "public", to_table: "categories", to_col: "id" },
+        ForeignKeyInfo { constraint_name: "fk_prod", from_schema: "public", from_table: "products", from_col: "category_id", to_schema: "public", to_table: "categories", to_col: "id" },
+    ]
+    let layout = build_er_layout(tables.view_of(), fks.view_of())
+    assert layout.nodes.len() == 2
+    assert layout.edges.len() == 2
+    assert layout.edges[0].is_self_ref
+    assert !layout.edges[1].is_self_ref
+}

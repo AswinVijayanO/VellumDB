@@ -9,7 +9,14 @@ pub enum Msg {
     SetLlmKey(str)
     ToggleLlmConfig
     ToggleErView
+    ToggleHistory
     PreviewFkJoin(u64)
+    NewTab
+    SelectTab(u64)
+    CloseTab(u64)
+    UseHistory(u64)
+    ExportCsv
+    ExportJson
     OpenOnboarding
     SkipOnboarding
     InitializeAndIndex
@@ -37,6 +44,8 @@ pub enum PendingOp {
     RefreshTables
     RunQuery
     AskAi(bool)
+    ExportCsv
+    ExportJson
 }
 
 pub struct AppState {
@@ -48,6 +57,10 @@ pub struct AppState {
     pub llm: LlmConfig = LlmConfig {}
     pub show_llm_config: bool = false
     pub show_er: bool = false
+    pub show_history: bool = false
+    pub tabs: Vec<QueryTab> = [QueryTab { title: "Query 1" }]
+    pub active_tab: u64 = 0
+    pub history: Vec<HistoryEntry> = []
     pub status: str = "Configure your database & LLM to build the schema vector index"
     pub rag_status: str = "Schema RAG: Not indexed"
     pub connected: bool = false
@@ -173,6 +186,12 @@ fn do_run_query(mut s: AppState, mut conn_slot: Option<pg.Conn>) needs { std.sys
             let tag = g.command_tag.clone()
             let rc = g.row_count
             let ms = g.elapsed_ms
+            s.history.push(HistoryEntry {
+                sql: s.sql.clone(),
+                elapsed_ms: ms,
+                row_count: rc,
+                command_tag: tag.clone(),
+            })
             s.grid = move g
             s.page = 0
             s.status = "$tag · $rc rows · ${ms}ms"
@@ -211,6 +230,44 @@ fn do_ask_ai(mut s: AppState, mut conn_slot: Option<pg.Conn>, run_after: bool) n
     }
 }
 
+fn save_active_tab(mut s: AppState) {
+    if s.active_tab >= s.tabs.len() {
+        return
+    }
+    let old_title = s.tabs[s.active_tab].title.clone()
+    s.tabs[s.active_tab] = QueryTab {
+        title: old_title,
+        sql: s.sql.clone(),
+        prompt: s.prompt.clone(),
+        grid: GridData {
+            columns: s.grid.columns.clone(),
+            rows: s.grid.rows.clone(),
+            row_count: s.grid.row_count,
+            elapsed_ms: s.grid.elapsed_ms,
+            command_tag: s.grid.command_tag.clone(),
+        },
+        page: s.page,
+    }
+}
+
+fn load_active_tab(mut s: AppState) {
+    if s.active_tab >= s.tabs.len() {
+        return
+    }
+    let .Some(t) = s.tabs.get_view(s.active_tab) else { return }
+    s.sql = t.sql.clone()
+    s.sql_risk = analyze_sql_safety(s.sql)
+    s.prompt = t.prompt.clone()
+    s.grid = GridData {
+        columns: t.grid.columns.clone(),
+        rows: t.grid.rows.clone(),
+        row_count: t.grid.row_count,
+        elapsed_ms: t.grid.elapsed_ms,
+        command_tag: t.grid.command_tag.clone(),
+    }
+    s.page = t.page
+}
+
 pub fn on_msg(mut s: AppState, move msg: Msg, mut _cmds: ui.Cmds<Msg>) {
     match move msg {
         .SetUrl(u) => s.url = move u
@@ -224,6 +281,63 @@ pub fn on_msg(mut s: AppState, move msg: Msg, mut _cmds: ui.Cmds<Msg>) {
         .SetLlmKey(k) => s.llm.api_key = move k
         .ToggleLlmConfig => s.show_llm_config = !s.show_llm_config
         .ToggleErView => s.show_er = !s.show_er
+        .ToggleHistory => s.show_history = !s.show_history
+        .NewTab => {
+            save_active_tab(mut s)
+            let num = s.tabs.len() + 1
+            s.tabs.push(QueryTab { title: "Query $num" })
+            s.active_tab = s.tabs.len() - 1
+            load_active_tab(mut s)
+            s.show_er = false
+        }
+        .SelectTab(ix) => {
+            if ix < s.tabs.len() && ix != s.active_tab {
+                save_active_tab(mut s)
+                s.active_tab = ix
+                load_active_tab(mut s)
+            }
+            s.show_er = false
+        }
+        .CloseTab(ix) => {
+            if s.tabs.len() <= 1 || ix >= s.tabs.len() {
+                return
+            }
+            save_active_tab(mut s)
+            let kept: Vec<QueryTab> = Vec.with_capacity(s.tabs.len() - 1)
+            for i in 0..s.tabs.len() {
+                if i != ix {
+                    let .Some(t) = s.tabs.get_view(i) else { continue }
+                    kept.push(QueryTab {
+                        title: t.title.clone(),
+                        sql: t.sql.clone(),
+                        prompt: t.prompt.clone(),
+                        grid: GridData {
+                            columns: t.grid.columns.clone(),
+                            rows: t.grid.rows.clone(),
+                            row_count: t.grid.row_count,
+                            elapsed_ms: t.grid.elapsed_ms,
+                            command_tag: t.grid.command_tag.clone(),
+                        },
+                        page: t.page,
+                    })
+                }
+            }
+            s.tabs = move kept
+            if s.active_tab >= s.tabs.len() {
+                s.active_tab = s.tabs.len() - 1
+            }
+            load_active_tab(mut s)
+        }
+        .UseHistory(ix) => {
+            if ix < s.history.len() {
+                let .Some(h) = s.history.get_view(ix) else { return }
+                s.sql = h.sql.clone()
+                s.sql_risk = analyze_sql_safety(s.sql)
+                s.show_history = false
+            }
+        }
+        .ExportCsv => s.pending = .ExportCsv
+        .ExportJson => s.pending = .ExportJson
         .PreviewFkJoin(ix) => {
             let .Some(fk) = s.foreign_keys.get_view(ix) else { return }
             match try { build_fk_join_sql(fk, 50)? } {
@@ -579,49 +693,122 @@ pub fn draw(s: AppState, mut v: ui.View<Msg>) {
                             }
                         }
 
-                        // Entity cards (2 per row)
-                        if s.rich_tables.is_empty() {
+                        // Visual Entity-Relationship Diagram (GPU Canvas Bezier wires + positioned entity cards)
+                        let layout = build_er_layout(s.rich_tables.view_of(), s.foreign_keys.view_of())
+                        if layout.nodes.is_empty() {
                             v.col("er_empty", ui.Box { w: .Fill, h: .Hug, style: bg_card }) { mut v =>
-                                v.text("er_empty_txt", "Connect to a PostgreSQL database to render entity cards.", txt_muted)
+                                v.text("er_empty_txt", "Connect to a PostgreSQL database to render the ER diagram.", txt_muted)
                             }
                         } else {
-                            let n_ent = s.rich_tables.len()
-                            let r_idx: u64 = 0
-                            while r_idx < n_ent {
-                                v.row("er_pair_$r_idx", ui.Box { w: .Fill, h: .Hug, gap: 12.0 }) { mut v =>
-                                    for slot in 0..2 {
-                                        let t_ix = r_idx + slot
-                                        if t_ix < n_ent {
-                                            let .Some(rt) = s.rich_tables.get_view(t_ix) else { continue }
-                                            v.col("ent_$t_ix", ui.Box { w: .Fill, h: .Hug, gap: 6.0, style: bg_card }) { mut v =>
-                                                v.row("ent_hdr_$t_ix", ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween, align: .Center, style: bg_hdr }) { mut v =>
-                                                    v.text("ent_name_$t_ix", "${rt.schema}.${rt.name}", txt_hdr)
-                                                    v.text("ent_rows_$t_ix", "~${rt.row_estimate} rows", txt_muted)
+                            v.col("er_canvas_card", ui.Box { w: .Fill, h: .Hug, gap: 8.0, style: bg_card }) { mut v =>
+                                v.text("er_diag_hdr", "Entity-Relationship Diagram (${layout.nodes.len()} Entities · ${layout.edges.len()} Edges)", txt_section)
+                                v.stack("er_stack", ui.Box { w: .Fixed { pt: layout.canvas_w }, h: .Fixed { pt: layout.canvas_h } }) { mut v =>
+                                    let edges_for_paint = layout.edges.clone()
+                                    v.canvas("er_wires", ui.Size { w: layout.canvas_w, h: layout.canvas_h }, { mut ctx, _t =>
+                                        let st_edge = ui.canvas.StrokeStyle { width: 2.0, ink: ui.Color.from_rgb(0xBF5AF2, 0.85) }
+                                        let st_self = ui.canvas.StrokeStyle { width: 2.0, ink: ui.Color.from_rgb(0x0A84FF, 0.9) }
+                                        let arrow_ink = ui.Color.from_rgb(0xBF5AF2, 0.95)
+                                        let self_ink = ui.Color.from_rgb(0x0A84FF, 0.95)
+                                        for e_ix in 0..edges_for_paint.len() {
+                                            let e = edges_for_paint[e_ix]
+                                            let p0 = ui.canvas.Pt.new(e.from_x, e.from_y)
+                                            let p1 = ui.canvas.Pt.new(e.to_x, e.to_y)
+                                            if e.is_self_ref {
+                                                let c1 = ui.canvas.Pt.new(e.from_x + 48.0, e.from_y - 16.0)
+                                                let c2 = ui.canvas.Pt.new(e.to_x + 48.0, e.to_y + 16.0)
+                                                ctx.cubic_bezier(p0, c1, c2, p1, st_self)
+                                                ctx.ring(p0, 3.5, 0.0, 6.283, 1.0, st_self)
+                                                let a1 = ui.canvas.Pt.new(e.to_x + 8.0, e.to_y - 4.0)
+                                                let a2 = ui.canvas.Pt.new(e.to_x + 8.0, e.to_y + 4.0)
+                                                ctx.tri_solid(p1, a1, a2, self_ink, 0u32)
+                                            } else {
+                                                let dx = if e.to_x > e.from_x { (e.to_x - e.from_x) * 0.45 } else { (e.from_x - e.to_x) * 0.45 }
+                                                let dir = if e.to_x >= e.from_x { 1.0 } else { -1.0 }
+                                                let c1 = ui.canvas.Pt.new(e.from_x + dir * dx, e.from_y)
+                                                let c2 = ui.canvas.Pt.new(e.to_x - dir * dx, e.to_y)
+                                                ctx.cubic_bezier(p0, c1, c2, p1, st_edge)
+                                                ctx.ring(p0, 3.5, 0.0, 6.283, 1.0, st_edge)
+                                                let back = e.to_x - dir * 8.0
+                                                let a1 = ui.canvas.Pt.new(back, e.to_y - 4.5)
+                                                let a2 = ui.canvas.Pt.new(back, e.to_y + 4.5)
+                                                ctx.tri_solid(p1, a1, a2, arrow_ink, 0u32)
+                                            }
+                                        }
+                                    })
+                                    for n_ix in 0..layout.nodes.len() {
+                                        let .Some(nd) = layout.nodes.get_view(n_ix) else { continue }
+                                        v.col("er_pos_$n_ix", ui.Box { w: .Hug, h: .Hug, pad: ui.Insets { left: nd.x, top: nd.y, right: 0.0, bottom: 0.0, specified: true } }) { mut v =>
+                                            v.col("ent_$n_ix", ui.Box { w: .Fixed { pt: nd.w }, h: .Fixed { pt: nd.h }, gap: 2.0, style: bg_card }) { mut v =>
+                                                v.row("ent_hdr_$n_ix", ui.Box { w: .Fill, h: .Fixed { pt: 28.0 }, justify: .SpaceBetween, align: .Center, style: bg_hdr }) { mut v =>
+                                                    v.text("ent_name_$n_ix", "${nd.schema}.${nd.name}", txt_hdr)
+                                                    v.text("ent_rows_$n_ix", "~${nd.row_estimate}", txt_muted)
                                                 }
-                                                for c_ix in 0..rt.columns.len() {
-                                                    let .Some(col) = rt.columns.get_view(c_ix) else { continue }
-                                                    let fk_target = ""
+                                                for c_ix in 0..nd.columns.len() {
+                                                    let .Some(col) = nd.columns.get_view(c_ix) else { continue }
+                                                    let is_fk = false
                                                     for f_ix in 0..s.foreign_keys.len() {
                                                         let .Some(fk) = s.foreign_keys.get_view(f_ix) else { continue }
-                                                        if fk.from_schema == rt.schema && fk.from_table == rt.name && fk.from_col == col.name {
-                                                            fk_target = " → ${fk.to_table}.${fk.to_col}"
+                                                        if fk.from_schema == nd.schema && fk.from_table == nd.name && fk.from_col == col.name {
+                                                            is_fk = true
                                                             break
                                                         }
                                                     }
-                                                    v.row("ec_${t_ix}_$c_ix", ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween, align: .Center, pad: ui.Insets.xy(6.0, 2.0) }) { mut v =>
-                                                        v.text("ecn_${t_ix}_$c_ix", "${col.name}$fk_target", if fk_target.is_empty() { txt_cell } else { txt_ai_lbl })
-                                                        v.text("ect_${t_ix}_$c_ix", col.data_type, txt_muted)
+                                                    v.row("ec_${n_ix}_$c_ix", ui.Box { w: .Fill, h: .Fixed { pt: 20.0 }, justify: .SpaceBetween, align: .Center, pad: ui.Insets.xy(4.0, 0.0) }) { mut v =>
+                                                        v.text("ecn_${n_ix}_$c_ix", if is_fk { "◆ ${col.name}" } else { col.name }, if is_fk { txt_ai_lbl } else { txt_cell })
+                                                        v.text("ect_${n_ix}_$c_ix", col.data_type, txt_muted)
                                                     }
                                                 }
                                             }
                                         }
                                     }
                                 }
-                                r_idx += 2
                             }
                         }
                     }
                 } else {
+                // Multi-tab SQL workspace strip
+                v.row("tab_bar", ui.Box { w: .Fill, h: .Hug, gap: 6.0, align: .Center }) { mut v =>
+                    for t_ix in 0..s.tabs.len() {
+                        let .Some(tb) = s.tabs.get_view(t_ix) else { continue }
+                        let is_cur = t_ix == s.active_tab
+                        let tab_st = if is_cur { btn_blue } else { btn_gray }
+                        v.row("tab_grp_$t_ix", ui.Box { w: .Hug, h: .Hug, gap: 4.0, align: .Center, style: tab_st }) { mut v =>
+                            v.on_click(Msg.SelectTab(t_ix))
+                            v.text("tab_lbl_$t_ix", tb.title, txt_btn)
+                            if s.tabs.len() > 1 {
+                                v.row("tab_x_$t_ix", ui.Box { w: .Hug, h: .Hug, pad: ui.Insets.xy(4.0, 0.0) }) { mut v =>
+                                    v.on_click(Msg.CloseTab(t_ix))
+                                    v.text("tab_x_lbl_$t_ix", "×", txt_muted)
+                                }
+                            }
+                        }
+                    }
+                    pill_btn(mut v, "new_tab_btn", "+ Tab", btn_gray, txt_btn, Msg.NewTab)
+                    let hist_lbl = if s.show_history { "Hide History" } else { "History (${s.history.len()})" }
+                    pill_btn(mut v, "hist_btn", hist_lbl, btn_gray, txt_btn, Msg.ToggleHistory)
+                }
+
+                // Collapsible Query History card
+                if s.show_history {
+                    v.col("hist_card", ui.Box { w: .Fill, h: .Hug, gap: 6.0, style: bg_card }) { mut v =>
+                        v.text("hist_hdr", "Recent Queries", txt_section)
+                        if s.history.is_empty() {
+                            v.text("hist_empty", "No executed queries yet.", txt_muted)
+                        } else {
+                            let h_n = s.history.len()
+                            let h_start = if h_n > 5 { h_n - 5 } else { 0 }
+                            for h_ix in h_start..h_n {
+                                let .Some(he) = s.history.get_view(h_ix) else { continue }
+                                v.row("h_row_$h_ix", ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween, align: .Center, style: btn_tbl }) { mut v =>
+                                    v.on_click(Msg.UseHistory(h_ix))
+                                    v.text("h_sql_$h_ix", he.sql, txt_cell)
+                                    v.text("h_meta_$h_ix", "${he.command_tag} · ${he.row_count}r · ${he.elapsed_ms}ms", txt_muted)
+                                }
+                            }
+                        }
+                    }
+                }
+
                 // Optional collapsible LLM Configuration card
                 if s.show_llm_config {
                     v.col("llm_card", ui.Box { w: .Fill, h: .Hug, gap: 8.0, style: bg_ai_card }) { mut v =>
@@ -683,6 +870,8 @@ pub fn draw(s: AppState, mut v: ui.View<Msg>) {
                     let end_ix = if start_ix + s.page_size < total { start_ix + s.page_size } else { total }
                     v.row("pager", ui.Box { w: .Hug, h: .Hug, gap: 8.0, align: .Center }) { mut v =>
                         v.text("page_info", if total == 0 { "0 rows" } else { "Rows ${start_ix + 1}–$end_ix of $total" }, txt_muted)
+                        pill_btn(mut v, "exp_csv", "Export CSV", btn_gray, txt_btn, Msg.ExportCsv)
+                        pill_btn(mut v, "exp_json", "Export JSON", btn_gray, txt_btn, Msg.ExportJson)
                         pill_btn(mut v, "prev_btn", "‹ Prev", btn_gray, txt_btn, Msg.PrevPage)
                         pill_btn(mut v, "next_btn", "Next ›", btn_gray, txt_btn, Msg.NextPage)
                     }
@@ -889,6 +1078,18 @@ pub fn main() -> u8 {
                                 .RefreshTables => do_refresh_tables(mut s, mut conn_slot)
                                 .RunQuery => do_run_query(mut s, mut conn_slot)
                                 .AskAi(run_after) => do_ask_ai(mut s, mut conn_slot, run_after)
+                                .ExportCsv => {
+                                    match try { export_grid_to_downloads(s.grid, "csv")? } {
+                                        .Ok(path) => s.status = "Exported to $path"
+                                        .Err(e) => s.status = "Export failed: ${std.text.show(e)}"
+                                    }
+                                }
+                                .ExportJson => {
+                                    match try { export_grid_to_downloads(s.grid, "json")? } {
+                                        .Ok(path) => s.status = "Exported to $path"
+                                        .Err(e) => s.status = "Export failed: ${std.text.show(e)}"
+                                    }
+                                }
                             }
                             r.invalidate(ui.app.MAIN)
                         }

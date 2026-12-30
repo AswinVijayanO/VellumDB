@@ -1,0 +1,137 @@
+namespace pgblood
+
+pub struct QueryTab {
+    pub title: str
+    pub sql: str = "SELECT version();"
+    pub prompt: str = ""
+    pub grid: GridData = GridData {
+        columns: [],
+        rows: [],
+        row_count: 0,
+        elapsed_ms: 0,
+        command_tag: "Idle",
+    }
+    pub page: u64 = 0
+}
+
+pub struct HistoryEntry {
+    pub sql: str
+    pub elapsed_ms: u64
+    pub row_count: u64
+    pub command_tag: str
+}
+
+fn escape_csv_field(s: str) -> str {
+    let needs_quote = s.contains(",") || s.contains("\"") || s.contains("\n") || s.contains("\r")
+    if !needs_quote {
+        return s.clone()
+    }
+    let escaped = s.replace("\"", "\"\"")
+    "\"$escaped\""
+}
+
+pub fn grid_to_csv(grid: GridData) -> str {
+    let out = ""
+    for c_ix in 0..grid.columns.len() {
+        if c_ix > 0 {
+            out.push(",")
+        }
+        let .Some(col) = grid.columns.get_cloned(c_ix) else { continue }
+        out.push(escape_csv_field(col))
+    }
+    out.push("\n")
+    for r_ix in 0..grid.rows.len() {
+        let .Some(row) = grid.rows.get_view(r_ix) else { continue }
+        for c_ix in 0..row.len() {
+            if c_ix > 0 {
+                out.push(",")
+            }
+            let .Some(cell) = row.get_cloned(c_ix) else { continue }
+            out.push(escape_csv_field(cell))
+        }
+        out.push("\n")
+    }
+    out
+}
+
+pub fn grid_to_json(grid: GridData) -> str {
+    let out = std.bytes.Bytes.new()
+    out.push_str("[\n")
+    let opts = std.json.PutStrOptions {}
+    for r_ix in 0..grid.rows.len() {
+        if r_ix > 0 {
+            out.push_str(",\n")
+        }
+        out.push_str("  {")
+        let .Some(row) = grid.rows.get_view(r_ix) else {
+            out.push_str("}")
+            continue
+        }
+        for c_ix in 0..grid.columns.len() {
+            if c_ix > 0 {
+                out.push_str(", ")
+            }
+            let .Some(col) = grid.columns.get_view(c_ix) else { continue }
+            std.json.push_str_with(mut out, col, opts)
+            out.push_str(": ")
+            if c_ix < row.len() {
+                if row.get_view(c_ix) is .Some(val) {
+                    if val == "NULL" {
+                        out.push_str("null")
+                    } else {
+                        std.json.push_str_with(mut out, val, opts)
+                    }
+                } else {
+                    out.push_str("null")
+                }
+            } else {
+                out.push_str("null")
+            }
+        }
+        out.push_str("}")
+    }
+    out.push_str("\n]\n")
+    out.to_str() catch {
+        std.Malformed { .. } => "[]\n"
+    }
+}
+
+pub fn export_grid_to_downloads(grid: GridData, ext: str) -> str needs { std.sys.Env, std.sys.Fs, std.sys.Clock } fails { std.sys.IoError } {
+    let home = std.sys.Env.var("HOME") ?? "/tmp"
+    let dir = "$home/Downloads"
+    std.sys.Fs.make_dir_all(dir)?
+    let ts = std.sys.Clock.now() / 1_000_000_000
+    let path = "$dir/pgblood_export_$ts.$ext"
+    let content = if ext == "json" {
+        grid_to_json(grid)
+    } else {
+        grid_to_csv(grid)
+    }
+    std.sys.Fs.write(path, std.bytes.of_str(content))?
+    path
+}
+
+test "grid_to_csv escapes commas and quotes" {
+    let g = GridData {
+        columns: ["id", "note"],
+        rows: [["1", "hello, \"world\""]],
+        row_count: 1,
+        elapsed_ms: 1,
+        command_tag: "SELECT 1",
+    }
+    let csv = grid_to_csv(g)
+    assert csv == "id,note\n1,\"hello, \"\"world\"\"\"\n"
+}
+
+test "grid_to_json formats rows and NULL as json null" {
+    let g = GridData {
+        columns: ["id", "name"],
+        rows: [["1", "NULL"]],
+        row_count: 1,
+        elapsed_ms: 1,
+        command_tag: "SELECT 1",
+    }
+    let js = grid_to_json(g)
+    assert js.contains("\"id\": \"1\"")
+    assert js.contains("\"name\": null")
+}
