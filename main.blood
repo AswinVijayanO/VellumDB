@@ -7,6 +7,8 @@ pub enum Msg {
     SetLlmEndpoint(str)
     SetLlmModel(str)
     SetLlmKey(str)
+    ToggleEditApiKey
+    ToggleShowApiKey
     ToggleLlmConfig
     ToggleErView
     ToggleHistory
@@ -56,6 +58,8 @@ pub struct AppState {
     pub prompt: str = ""
     pub llm: LlmConfig = LlmConfig {}
     pub show_llm_config: bool = false
+    pub editing_api_key: bool = false
+    pub show_api_key: bool = false
     pub show_er: bool = false
     pub show_history: bool = false
     pub tabs: Vec<QueryTab> = [QueryTab { title: "Query 1" }]
@@ -279,6 +283,8 @@ pub fn on_msg(mut s: AppState, move msg: Msg, mut _cmds: ui.Cmds<Msg>) {
         .SetLlmEndpoint(ep) => s.llm.endpoint = move ep
         .SetLlmModel(m) => s.llm.model = move m
         .SetLlmKey(k) => s.llm.api_key = move k
+        .ToggleEditApiKey => s.editing_api_key = !s.editing_api_key
+        .ToggleShowApiKey => s.show_api_key = !s.show_api_key
         .ToggleLlmConfig => s.show_llm_config = !s.show_llm_config
         .ToggleErView => s.show_er = !s.show_er
         .ToggleHistory => s.show_history = !s.show_history
@@ -440,176 +446,273 @@ fn pill_btn<Msg>(mut v: ui.View<Msg>, key: str, label: str, st: ui.StyleId, txt_
     }
 }
 
+fn mask_secret(s: str) -> str {
+    if s.trim().is_empty() {
+        return "Not set (optional)"
+    }
+    "••••••••••••"
+}
+
 pub fn draw(s: AppState, mut v: ui.View<Msg>) {
-    // Native iOS / Apple System Dark palette with Squircle & Liquid Glass styling
-    let bg_root = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(0x000000, 1.0)) })
+    // Tactile Neo-Swiss palette: Warm Stone, Forest Charcoal, 1px Hairlines, Muted Pastels
+    let bg_root = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(0xF4F5F0, 1.0)) })
     let bg_nav = v.style(ui.Style {
-        bg: .Some(ui.Color.from_rgb(0x161618, 0.94)),
-        pad: ui.Insets.xy(16.0, 12.0),
+        bg: .Some(ui.Color.from_rgb(0xF4F5F0, 1.0)),
+        pad: ui.Insets.xy(16.0, 10.0),
         border_w: 1.0,
-        border: .Some(ui.Color.from_rgb(0x2C2C2E, 1.0)),
-        glass: .Surface,
+        border: .Some(ui.Color.from_rgb(0xCFD5CA, 1.0)),
     })
     let bg_sidebar = v.style(ui.Style {
-        bg: .Some(ui.Color.from_rgb(0x121214, 1.0)),
+        bg: .Some(ui.Color.from_rgb(0xECEEE7, 1.0)),
         pad: ui.Insets.all(14.0),
         border_w: 1.0,
-        border: .Some(ui.Color.from_rgb(0x262629, 1.0)),
+        border: .Some(ui.Color.from_rgb(0xCFD5CA, 1.0)),
     })
     let bg_card = v.style(ui.Style {
-        bg: .Some(ui.Color.from_rgb(0x1C1C1E, 1.0)),
-        pad: ui.Insets.all(16.0),
-        radius: 16.0,
-        corners: .Squircle,
+        bg: .Some(ui.Color.from_rgb(0xFFFFFF, 1.0)),
+        pad: ui.Insets.all(14.0),
+        radius: 0.0,
+        corners: .Sharp,
         border_w: 1.0,
-        border: .Some(ui.Color.from_rgb(0x2C2C2E, 1.0)),
+        border: .Some(ui.Color.from_rgb(0xCFD5CA, 1.0)),
+    })
+    let bg_card_ink = v.style(ui.Style {
+        bg: .Some(ui.Color.from_rgb(0xFFFFFF, 1.0)),
+        pad: ui.Insets.all(20.0),
+        radius: 0.0,
+        corners: .Sharp,
+        border_w: 1.0,
+        border: .Some(ui.Color.from_rgb(0x181D1A, 1.0)),
     })
     let bg_ai_card = v.style(ui.Style {
-        bg: .Some(ui.Color.from_rgb(0x1A1924, 1.0)),
+        bg: .Some(ui.Color.from_rgb(0xFFFFFF, 1.0)),
         pad: ui.Insets.all(14.0),
-        radius: 16.0,
-        corners: .Squircle,
+        radius: 0.0,
+        corners: .Sharp,
         border_w: 1.0,
-        border: .Some(ui.Color.from_rgb(0x3A3556, 1.0)),
+        border: .Some(ui.Color.from_rgb(0xCFD5CA, 1.0)),
+    })
+    let bg_dark_band = v.style(ui.Style {
+        bg: .Some(ui.Color.from_rgb(0x181D1A, 1.0)),
+        pad: ui.Insets.all(14.0),
+        radius: 0.0,
+        corners: .Sharp,
+        border_w: 1.0,
+        border: .Some(ui.Color.from_rgb(0x2C352F, 1.0)),
+    })
+    let bg_dark_node = v.style(ui.Style {
+        bg: .Some(ui.Color.from_rgb(0x212824, 1.0)),
+        pad: ui.Insets.all(10.0),
+        radius: 0.0,
+        corners: .Sharp,
+        border_w: 1.0,
+        border: .Some(ui.Color.from_rgb(0x2C352F, 1.0)),
+    })
+    let bg_dark_hdr = v.style(ui.Style {
+        bg: .Some(ui.Color.from_rgb(0x181D1A, 1.0)),
+        pad: ui.Insets.xy(8.0, 5.0),
+        border_w: 1.0,
+        border: .Some(ui.Color.from_rgb(0x2C352F, 1.0)),
     })
     let bg_warn_red = v.style(ui.Style {
-        bg: .Some(ui.Color.from_rgb(0x321418, 1.0)),
+        bg: .Some(ui.Color.from_rgb(0xFFF3F0, 1.0)),
         pad: ui.Insets.xy(14.0, 10.0),
-        radius: 12.0,
-        corners: .Squircle,
+        radius: 0.0,
+        corners: .Sharp,
         border_w: 1.0,
-        border: .Some(ui.Color.from_rgb(0xFF453A, 0.7)),
+        border: .Some(ui.Color.from_rgb(0xFF5A36, 1.0)),
     })
     let bg_warn_amber = v.style(ui.Style {
-        bg: .Some(ui.Color.from_rgb(0x302412, 1.0)),
+        bg: .Some(ui.Color.from_rgb(0xF9F6E8, 1.0)),
         pad: ui.Insets.xy(14.0, 10.0),
-        radius: 12.0,
-        corners: .Squircle,
+        radius: 0.0,
+        corners: .Sharp,
         border_w: 1.0,
-        border: .Some(ui.Color.from_rgb(0xFF9F0A, 0.7)),
+        border: .Some(ui.Color.from_rgb(0x8C7322, 1.0)),
     })
     let bg_field = v.style(ui.Style {
-        bg: .Some(ui.Color.from_rgb(0x2C2C2E, 1.0)),
+        bg: .Some(ui.Color.from_rgb(0xECEEE7, 1.0)),
         pad: ui.Insets.xy(12.0, 8.0),
-        radius: 12.0,
-        corners: .Squircle,
-        color: .Some(ui.Color.from_rgb(0xFFFFFF, 1.0)),
+        radius: 8.0,
+        corners: .Rounded,
+        border_w: 1.0,
+        border: .Some(ui.Color.from_rgb(0xCFD5CA, 1.0)),
+        color: .Some(ui.Color.from_rgb(0x181D1A, 1.0)),
     })
     let bg_hdr = v.style(ui.Style {
-        bg: .Some(ui.Color.from_rgb(0x242426, 1.0)),
-        pad: ui.Insets.xy(12.0, 9.0),
-        radius: 10.0,
-        corners: .Squircle,
+        bg: .Some(ui.Color.from_rgb(0xECEEE7, 1.0)),
+        pad: ui.Insets.xy(12.0, 8.0),
+        border_w: 1.0,
+        border: .Some(ui.Color.from_rgb(0xCFD5CA, 1.0)),
     })
     let bg_row_even = v.style(ui.Style {
-        bg: .Some(ui.Color.from_rgb(0x1C1C1E, 1.0)),
+        bg: .Some(ui.Color.from_rgb(0xFFFFFF, 1.0)),
         pad: ui.Insets.xy(12.0, 8.0),
-        radius: 8.0,
-        corners: .Squircle,
+        border_w: 1.0,
+        border: .Some(ui.Color.from_rgb(0xECEEE7, 1.0)),
     })
     let bg_row_odd = v.style(ui.Style {
-        bg: .Some(ui.Color.from_rgb(0x232326, 1.0)),
+        bg: .Some(ui.Color.from_rgb(0xF4F5F0, 1.0)),
         pad: ui.Insets.xy(12.0, 8.0),
-        radius: 8.0,
-        corners: .Squircle,
+        border_w: 1.0,
+        border: .Some(ui.Color.from_rgb(0xECEEE7, 1.0)),
     })
 
-    // iOS pill button styles
-    let btn_blue = v.style(ui.Style {
-        bg: .Some(ui.Color.from_rgb(0x0A84FF, 1.0)),
-        hover_bg: .Some(ui.Color.from_rgb(0x409CFF, 1.0)),
-        pressed_bg: .Some(ui.Color.from_rgb(0x0070E0, 1.0)),
+    // Restrained Neo-Swiss controls (8px radius, 1px ink border, muted hover fills)
+    let btn_primary = v.style(ui.Style {
+        bg: .Some(ui.Color.from_rgb(0x181D1A, 1.0)),
+        hover_bg: .Some(ui.Color.from_rgb(0x2C352F, 1.0)),
+        pressed_bg: .Some(ui.Color.from_rgb(0x111512, 1.0)),
         pad: ui.Insets.xy(14.0, 8.0),
-        corners: .Capsule,
+        radius: 8.0,
+        corners: .Rounded,
+        border_w: 1.0,
+        border: .Some(ui.Color.from_rgb(0x181D1A, 1.0)),
     })
-    let btn_red = v.style(ui.Style {
-        bg: .Some(ui.Color.from_rgb(0xFF453A, 1.0)),
-        hover_bg: .Some(ui.Color.from_rgb(0xFF6961, 1.0)),
-        pressed_bg: .Some(ui.Color.from_rgb(0xD70015, 1.0)),
-        pad: ui.Insets.xy(14.0, 8.0),
-        corners: .Capsule,
-    })
-    let btn_ai = v.style(ui.Style {
-        bg: .Some(ui.Color.from_rgb(0x5E5CE6, 1.0)),
-        hover_bg: .Some(ui.Color.from_rgb(0x7D7AFF, 1.0)),
-        pressed_bg: .Some(ui.Color.from_rgb(0x4B49C8, 1.0)),
-        pad: ui.Insets.xy(14.0, 8.0),
-        corners: .Capsule,
-    })
-    let btn_gray = v.style(ui.Style {
-        bg: .Some(ui.Color.from_rgb(0x2C2C2E, 1.0)),
-        hover_bg: .Some(ui.Color.from_rgb(0x3A3A3C, 1.0)),
-        pressed_bg: .Some(ui.Color.from_rgb(0x242426, 1.0)),
+    let btn_secondary = v.style(ui.Style {
+        bg: .Some(ui.Color.from_rgb(0xFFFFFF, 1.0)),
+        hover_bg: .Some(ui.Color.from_rgb(0xE8E0FA, 1.0)),
+        pressed_bg: .Some(ui.Color.from_rgb(0xECEEE7, 1.0)),
         pad: ui.Insets.xy(12.0, 7.0),
-        corners: .Capsule,
+        radius: 8.0,
+        corners: .Rounded,
+        border_w: 1.0,
+        border: .Some(ui.Color.from_rgb(0xCFD5CA, 1.0)),
+    })
+    let btn_sky = v.style(ui.Style {
+        bg: .Some(ui.Color.from_rgb(0xD8E8FF, 1.0)),
+        hover_bg: .Some(ui.Color.from_rgb(0xC5DCFF, 1.0)),
+        pressed_bg: .Some(ui.Color.from_rgb(0xB4D1FC, 1.0)),
+        pad: ui.Insets.xy(12.0, 7.0),
+        radius: 8.0,
+        corners: .Rounded,
+        border_w: 1.0,
+        border: .Some(ui.Color.from_rgb(0x19355E, 0.35)),
+    })
+    let btn_iris = v.style(ui.Style {
+        bg: .Some(ui.Color.from_rgb(0xE8E0FA, 1.0)),
+        hover_bg: .Some(ui.Color.from_rgb(0xDDD2F7, 1.0)),
+        pressed_bg: .Some(ui.Color.from_rgb(0xCFC0F2, 1.0)),
+        pad: ui.Insets.xy(14.0, 8.0),
+        radius: 8.0,
+        corners: .Rounded,
+        border_w: 1.0,
+        border: .Some(ui.Color.from_rgb(0x352163, 0.35)),
+    })
+    let btn_danger = v.style(ui.Style {
+        bg: .Some(ui.Color.from_rgb(0xFF5A36, 1.0)),
+        hover_bg: .Some(ui.Color.from_rgb(0xE64B28, 1.0)),
+        pressed_bg: .Some(ui.Color.from_rgb(0xCC3D1D, 1.0)),
+        pad: ui.Insets.xy(14.0, 8.0),
+        radius: 8.0,
+        corners: .Rounded,
+        border_w: 1.0,
+        border: .Some(ui.Color.from_rgb(0x181D1A, 1.0)),
     })
     let btn_tbl = v.style(ui.Style {
-        bg: .Some(ui.Color.from_rgb(0x1C1C1E, 1.0)),
-        hover_bg: .Some(ui.Color.from_rgb(0x2C2C2E, 1.0)),
-        pressed_bg: .Some(ui.Color.from_rgb(0x3A3A3C, 1.0)),
-        pad: ui.Insets.xy(12.0, 9.0),
-        radius: 12.0,
-        corners: .Squircle,
+        bg: .Some(ui.Color.from_rgb(0xFFFFFF, 1.0)),
+        hover_bg: .Some(ui.Color.from_rgb(0xD8E8FF, 1.0)),
+        pressed_bg: .Some(ui.Color.from_rgb(0xECEEE7, 1.0)),
+        pad: ui.Insets.xy(10.0, 8.0),
+        radius: 0.0,
+        corners: .Sharp,
+        border_w: 1.0,
+        border: .Some(ui.Color.from_rgb(0xCFD5CA, 1.0)),
     })
-    let badge_live = v.style(ui.Style {
-        bg: .Some(ui.Color.from_rgb(0x162E1E, 1.0)),
-        pad: ui.Insets.xy(10.0, 6.0),
+
+    // Index-tag & Status pills
+    let tag_num = v.style(ui.Style {
+        bg: .Some(ui.Color.from_rgb(0xD8FF4B, 1.0)),
+        pad: ui.Insets.xy(8.0, 5.0),
+        border_w: 1.0,
+        border: .Some(ui.Color.from_rgb(0x181D1A, 1.0)),
+    })
+    let tag_lbl = v.style(ui.Style {
+        bg: .Some(ui.Color.from_rgb(0xFFFFFF, 1.0)),
+        pad: ui.Insets.xy(10.0, 5.0),
+        border_w: 1.0,
+        border: .Some(ui.Color.from_rgb(0x181D1A, 1.0)),
+    })
+    let badge_mint = v.style(ui.Style {
+        bg: .Some(ui.Color.from_rgb(0xDFF5E8, 1.0)),
+        pad: ui.Insets.xy(10.0, 5.0),
         corners: .Capsule,
         border_w: 1.0,
-        border: .Some(ui.Color.from_rgb(0x30D158, 0.45)),
+        border: .Some(ui.Color.from_rgb(0x15472C, 0.5)),
     })
-    let badge_rag = v.style(ui.Style {
-        bg: .Some(ui.Color.from_rgb(0x231E3A, 1.0)),
-        pad: ui.Insets.xy(10.0, 6.0),
+    let badge_iris = v.style(ui.Style {
+        bg: .Some(ui.Color.from_rgb(0xE8E0FA, 1.0)),
+        pad: ui.Insets.xy(10.0, 5.0),
         corners: .Capsule,
         border_w: 1.0,
-        border: .Some(ui.Color.from_rgb(0xBF5AF2, 0.45)),
+        border: .Some(ui.Color.from_rgb(0x352163, 0.45)),
     })
     let badge_off = v.style(ui.Style {
-        bg: .Some(ui.Color.from_rgb(0x2C2C2E, 1.0)),
-        pad: ui.Insets.xy(10.0, 6.0),
+        bg: .Some(ui.Color.from_rgb(0xECEEE7, 1.0)),
+        pad: ui.Insets.xy(10.0, 5.0),
         corners: .Capsule,
+        border_w: 1.0,
+        border: .Some(ui.Color.from_rgb(0xCFD5CA, 1.0)),
     })
 
     // Typography
-    let txt_hero = v.style(ui.Style { color: .Some(ui.Color.from_rgb(0xFFFFFF, 1.0)), font: ui.Font.sized(24.0, 1) })
-    let txt_brand = v.style(ui.Style { color: .Some(ui.Color.from_rgb(0xFFFFFF, 1.0)), font: ui.Font.sized(16.0, 1) })
-    let txt_section = v.style(ui.Style { color: .Some(ui.Color.from_rgb(0xFFFFFF, 1.0)), font: ui.Font.sized(14.0, 1) })
-    let txt_btn = v.style(ui.Style { color: .Some(ui.Color.from_rgb(0xFFFFFF, 1.0)), font: ui.Font.sized(13.0, 1) })
-    let txt_muted = v.style(ui.Style { color: .Some(ui.Color.from_rgb(0x8E8E93, 1.0)), font: ui.Font.sized(12.0, 0) })
-    let txt_ok = v.style(ui.Style { color: .Some(ui.Color.from_rgb(0x30D158, 1.0)), font: ui.Font.sized(12.0, 1) })
-    let txt_ai_lbl = v.style(ui.Style { color: .Some(ui.Color.from_rgb(0xBF5AF2, 1.0)), font: ui.Font.sized(13.0, 1) })
-    let txt_red = v.style(ui.Style { color: .Some(ui.Color.from_rgb(0xFF6961, 1.0)), font: ui.Font.sized(13.0, 1) })
-    let txt_amber = v.style(ui.Style { color: .Some(ui.Color.from_rgb(0xFFD60A, 1.0)), font: ui.Font.sized(13.0, 1) })
-    let txt_cell = v.style(ui.Style { color: .Some(ui.Color.from_rgb(0xF2F2F7, 1.0)), font: ui.Font.sized(12.0, 0) })
-    let txt_hdr = v.style(ui.Style { color: .Some(ui.Color.from_rgb(0x64D2FF, 1.0)), font: ui.Font.sized(12.0, 1) })
+    let txt_hero = v.style(ui.Style { color: .Some(ui.Color.from_rgb(0x181D1A, 1.0)), font: ui.Font.sized(24.0, 1) })
+    let txt_ink = v.style(ui.Style { color: .Some(ui.Color.from_rgb(0x181D1A, 1.0)), font: ui.Font.sized(13.0, 1) })
+    let txt_on_dark = v.style(ui.Style { color: .Some(ui.Color.from_rgb(0xFFFFFF, 1.0)), font: ui.Font.sized(13.0, 1) })
+    let txt_section = v.style(ui.Style { color: .Some(ui.Color.from_rgb(0x181D1A, 1.0)), font: ui.Font.sized(14.0, 1) })
+    let txt_muted = v.style(ui.Style { color: .Some(ui.Color.from_rgb(0x555E58, 1.0)), font: ui.Font.sized(12.0, 0) })
+    let txt_mint = v.style(ui.Style { color: .Some(ui.Color.from_rgb(0x15472C, 1.0)), font: ui.Font.sized(12.0, 1) })
+    let txt_sky = v.style(ui.Style { color: .Some(ui.Color.from_rgb(0x19355E, 1.0)), font: ui.Font.sized(12.0, 1) })
+    let txt_iris = v.style(ui.Style { color: .Some(ui.Color.from_rgb(0x352163, 1.0)), font: ui.Font.sized(12.0, 1) })
+    let txt_red = v.style(ui.Style { color: .Some(ui.Color.from_rgb(0xB83214, 1.0)), font: ui.Font.sized(12.0, 1) })
+    let txt_amber = v.style(ui.Style { color: .Some(ui.Color.from_rgb(0x6E5812, 1.0)), font: ui.Font.sized(12.0, 1) })
+    let txt_cell = v.style(ui.Style { color: .Some(ui.Color.from_rgb(0x181D1A, 1.0)), font: ui.Font.sized(12.0, 0) })
+    let txt_dark_hdr = v.style(ui.Style { color: .Some(ui.Color.from_rgb(0xF4F5F0, 1.0)), font: ui.Font.sized(12.0, 1) })
+    let txt_dark_muted = v.style(ui.Style { color: .Some(ui.Color.from_rgb(0xA6B0A9, 1.0)), font: ui.Font.sized(11.0, 0) })
+    let txt_dark_fk = v.style(ui.Style { color: .Some(ui.Color.from_rgb(0xD8E8FF, 1.0)), font: ui.Font.sized(12.0, 1) })
 
     // Onboarding screen
     if !s.onboarded {
         v.col("onboard_root", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center, pad: ui.Insets.all(24.0), style: bg_root }) { mut v =>
-            v.col("onboard_card", ui.Box { w: .Fixed { pt: 720.0 }, h: .Hug, gap: 16.0, style: bg_card }) { mut v =>
-                v.text("ob_title", "Welcome to pgblood", txt_hero)
-                v.text("ob_sub", "Connect your PostgreSQL database to automatically build a vector index of your schema for RAG-powered natural-language SQL.", txt_muted)
+            v.col("onboard_card", ui.Box { w: .Fixed { pt: 740.0 }, h: .Hug, gap: 16.0, style: bg_card_ink }) { mut v =>
+                v.row("ob_tag", ui.Box { w: .Hug, h: .Hug, gap: 0.0 }) { mut v =>
+                    v.row("ob_tag_n", ui.Box { w: .Hug, h: .Hug, style: tag_num }) { mut v =>
+                        v.text("ob_tag_n_t", "00", txt_ink)
+                    }
+                    v.row("ob_tag_l", ui.Box { w: .Hug, h: .Hug, style: tag_lbl }) { mut v =>
+                        v.text("ob_tag_l_t", "PGBLOOD // SETUP", txt_ink)
+                    }
+                }
+                v.text("ob_title", "Connect your PostgreSQL & LLM", txt_hero)
+                v.text("ob_sub", "Indexes every table, column, and foreign key into a local vector store for schema-grounded natural-language SQL.", txt_muted)
 
-                v.col("ob_db_sec", ui.Box { w: .Fill, h: .Hug, gap: 8.0, style: bg_ai_card }) { mut v =>
-                    v.text("ob_db_lbl", "1 · PostgreSQL Connection", txt_section)
+                v.col("ob_db_sec", ui.Box { w: .Fill, h: .Hug, gap: 8.0, style: bg_card }) { mut v =>
+                    v.text("ob_db_lbl", "01 / POSTGRESQL CONNECTION", txt_section)
                     v.field("ob_url", "postgres://user:pass@localhost:5432/rag_platform", s.url, ui.FieldSpec { w: .Fill, h: .Fixed { pt: 38.0 }, style: bg_field }, { move val => Msg.SetUrl(move val) })
                 }
 
-                v.col("ob_llm_sec", ui.Box { w: .Fill, h: .Hug, gap: 8.0, style: bg_ai_card }) { mut v =>
-                    v.text("ob_llm_lbl", "2 · LLM Provider (OpenAI-Compatible / Ollama / LM Studio)", txt_ai_lbl)
-                    v.field("ob_ep", "Endpoint URL", s.llm.endpoint, ui.FieldSpec { w: .Fill, h: .Fixed { pt: 36.0 }, style: bg_field }, { move val => Msg.SetLlmEndpoint(move val) })
-                    v.row("ob_llm_r2", ui.Box { w: .Fill, h: .Hug, gap: 8.0 }) { mut v =>
-                        v.field("ob_mod", "Model (e.g. qwen2.5-coder:7b or gpt-4o-mini)", s.llm.model, ui.FieldSpec { w: .Fill, h: .Fixed { pt: 36.0 }, style: bg_field }, { move val => Msg.SetLlmModel(move val) })
-                        v.field("ob_key", "API Key (optional)", s.llm.api_key, ui.FieldSpec { w: .Fill, h: .Fixed { pt: 36.0 }, style: bg_field }, { move val => Msg.SetLlmKey(move val) })
+                v.col("ob_llm_sec", ui.Box { w: .Fill, h: .Hug, gap: 8.0, style: bg_card }) { mut v =>
+                    v.text("ob_llm_lbl", "02 / LLM PROVIDER (OPENAI-COMPATIBLE / OLLAMA / LM STUDIO)", txt_iris)
+                    v.field("ob_ep", "Endpoint URL (e.g. http://localhost:1235/v1)", s.llm.endpoint, ui.FieldSpec { w: .Fill, h: .Fixed { pt: 36.0 }, style: bg_field }, { move val => Msg.SetLlmEndpoint(move val) })
+                    v.row("ob_llm_r2", ui.Box { w: .Fill, h: .Hug, gap: 8.0, align: .Center }) { mut v =>
+                        v.field("ob_mod", "Model (e.g. qwen2.5-coder:7b)", s.llm.model, ui.FieldSpec { w: .Fill, h: .Fixed { pt: 36.0 }, style: bg_field }, { move val => Msg.SetLlmModel(move val) })
+                        if s.editing_api_key || s.show_api_key {
+                            v.field("ob_key", "API Key (optional)", s.llm.api_key, ui.FieldSpec { w: .Fixed { pt: 220.0 }, h: .Fixed { pt: 36.0 }, style: bg_field }, { move val => Msg.SetLlmKey(move val) })
+                            pill_btn(mut v, "ob_key_done", "Hide", btn_secondary, txt_ink, Msg.ToggleEditApiKey)
+                        } else {
+                            v.row("ob_key_mask", ui.Box { w: .Fixed { pt: 170.0 }, h: .Fixed { pt: 36.0 }, align: .Center, style: bg_field }) { mut v =>
+                                v.text("ob_key_dots", mask_secret(s.llm.api_key), txt_muted)
+                            }
+                            pill_btn(mut v, "ob_key_edit", "Edit Key", btn_secondary, txt_ink, Msg.ToggleEditApiKey)
+                        }
                     }
                 }
 
                 v.text("ob_status", s.status, txt_muted)
 
                 v.row("ob_actions", ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween, align: .Center }) { mut v =>
-                    pill_btn(mut v, "ob_skip", "Skip to Workspace", btn_gray, txt_btn, Msg.SkipOnboarding)
-                    pill_btn(mut v, "ob_init", "Initialize & Index Schema", btn_blue, txt_btn, Msg.InitializeAndIndex)
+                    pill_btn(mut v, "ob_skip", "Skip to Workspace", btn_secondary, txt_ink, Msg.SkipOnboarding)
+                    pill_btn(mut v, "ob_init", "Initialize & Index Schema", btn_primary, txt_on_dark, Msg.InitializeAndIndex)
                 }
             }
         }
@@ -618,37 +721,46 @@ pub fn draw(s: AppState, mut v: ui.View<Msg>) {
 
     // Main workspace
     v.col("root", ui.Box { w: .Fill, h: .Fill, style: bg_root }) { mut v =>
-        // iOS-style top navigation bar
-        v.row("navbar", ui.Box { w: .Fill, h: .Hug, gap: 10.0, align: .Center, style: bg_nav }) { mut v =>
-            v.text("brand", "pgblood", txt_brand)
-            v.field("url", "postgres://user:pass@host:5432/db", s.url, ui.FieldSpec { w: .Fill, h: .Fixed { pt: 36.0 }, style: bg_field }, { move val => Msg.SetUrl(move val) })
-            let conn_lbl = if s.connected { "Disconnect" } else { "Connect" }
-            let conn_st = if s.connected { btn_gray } else { btn_blue }
-            pill_btn(mut v, "conn_btn", conn_lbl, conn_st, txt_btn, Msg.ConnectOrDisconnect)
-            let llm_lbl = if s.show_llm_config { "Hide LLM" } else { "LLM Setup" }
-            pill_btn(mut v, "llm_cfg_btn", llm_lbl, btn_gray, txt_btn, Msg.ToggleLlmConfig)
-            let er_lbl = if s.show_er { "Query View" } else { "ER Diagram" }
-            let er_st = if s.show_er { btn_blue } else { btn_gray }
-            pill_btn(mut v, "er_btn", er_lbl, er_st, txt_btn, Msg.ToggleErView)
-            pill_btn(mut v, "reindex_btn", "Re-index RAG", btn_gray, txt_btn, Msg.ReindexRag)
-            pill_btn(mut v, "onboard_btn", "Setup", btn_gray, txt_btn, Msg.OpenOnboarding)
-            v.row("rag_pill", ui.Box { w: .Hug, h: .Hug, style: badge_rag }) { mut v =>
-                v.text("rag_badge", s.rag_status, txt_ai_lbl)
+        // Top architectural bar
+        v.row("navbar", ui.Box { w: .Fill, h: .Hug, gap: 8.0, align: .Center, style: bg_nav }) { mut v =>
+            v.row("brand_tag", ui.Box { w: .Hug, h: .Hug, gap: 0.0 }) { mut v =>
+                v.row("bt_n", ui.Box { w: .Hug, h: .Hug, style: tag_num }) { mut v =>
+                    v.text("bt_n_t", "PG", txt_ink)
+                }
+                v.row("bt_l", ui.Box { w: .Hug, h: .Hug, style: tag_lbl }) { mut v =>
+                    v.text("bt_l_t", "pgblood", txt_ink)
+                }
             }
-            v.row("status_pill", ui.Box { w: .Hug, h: .Hug, style: if s.connected { badge_live } else { badge_off } }) { mut v =>
-                v.text("status_badge", if s.connected { "● Live" } else { "○ Offline" }, if s.connected { txt_ok } else { txt_muted })
+            v.field("url", "postgres://user:pass@host:5432/db", s.url, ui.FieldSpec { w: .Fill, h: .Fixed { pt: 34.0 }, style: bg_field }, { move val => Msg.SetUrl(move val) })
+            let conn_lbl = if s.connected { "Disconnect" } else { "Connect" }
+            let conn_st = if s.connected { btn_secondary } else { btn_primary }
+            let conn_txt = if s.connected { txt_ink } else { txt_on_dark }
+            pill_btn(mut v, "conn_btn", conn_lbl, conn_st, conn_txt, Msg.ConnectOrDisconnect)
+            let llm_lbl = if s.show_llm_config { "Hide LLM" } else { "LLM Setup" }
+            pill_btn(mut v, "llm_cfg_btn", llm_lbl, btn_secondary, txt_ink, Msg.ToggleLlmConfig)
+            let er_lbl = if s.show_er { "Query View" } else { "ER Diagram" }
+            let er_st = if s.show_er { btn_sky } else { btn_secondary }
+            let er_txt = if s.show_er { txt_sky } else { txt_ink }
+            pill_btn(mut v, "er_btn", er_lbl, er_st, er_txt, Msg.ToggleErView)
+            pill_btn(mut v, "reindex_btn", "Re-index", btn_secondary, txt_ink, Msg.ReindexRag)
+            pill_btn(mut v, "onboard_btn", "Setup", btn_secondary, txt_ink, Msg.OpenOnboarding)
+            v.row("rag_pill", ui.Box { w: .Hug, h: .Hug, style: badge_iris }) { mut v =>
+                v.text("rag_badge", s.rag_status, txt_iris)
+            }
+            v.row("status_pill", ui.Box { w: .Hug, h: .Hug, style: if s.connected { badge_mint } else { badge_off } }) { mut v =>
+                v.text("status_badge", if s.connected { "● Live" } else { "○ Offline" }, if s.connected { txt_mint } else { txt_muted })
             }
         }
 
-        // Main split: iOS grouped sidebar + workspace
+        // Main split: architectural sidebar + workspace
         v.row("body", ui.Box { w: .Fill, h: .Fill, gap: 0.0 }) { mut v =>
-            // Left sidebar: grouped table list
-            v.col("sidebar", ui.Box { w: .Fixed { pt: 260.0 }, h: .Fill, gap: 10.0, style: bg_sidebar }) { mut v =>
+            // Left sidebar: recessed stone table list
+            v.col("sidebar", ui.Box { w: .Fixed { pt: 256.0 }, h: .Fill, gap: 10.0, style: bg_sidebar }) { mut v =>
                 v.row("sb_hdr", ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween, align: .Center }) { mut v =>
-                    v.text("sb_title", "Tables (${s.tables.len()})", txt_section)
-                    pill_btn(mut v, "refresh_btn", "Refresh", btn_gray, txt_btn, Msg.RefreshTables)
+                    v.text("sb_title", "TABLES (${s.tables.len()})", txt_section)
+                    pill_btn(mut v, "refresh_btn", "Refresh", btn_secondary, txt_ink, Msg.RefreshTables)
                 }
-                v.scroll("tables_scroll", ui.Box { w: .Fill, h: .Fill, gap: 6.0 }) { mut v =>
+                v.scroll("tables_scroll", ui.Box { w: .Fill, h: .Fill, gap: 4.0 }) { mut v =>
                     if s.tables.is_empty() {
                         v.text("no_tables", "Connect to index schemas", txt_muted)
                     } else {
@@ -682,33 +794,33 @@ pub fn draw(s: AppState, mut v: ui.View<Msg>) {
                                     let row_st = if fk_ix % 2 == 0 { bg_row_even } else { bg_row_odd }
                                     v.row("fk_row_$fk_ix", ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween, align: .Center, style: row_st }) { mut v =>
                                         v.row("fk_desc_$fk_ix", ui.Box { w: .Hug, h: .Hug, gap: 8.0, align: .Center }) { mut v =>
-                                            v.text("fk_from_$fk_ix", "${fk.from_schema}.${fk.from_table}.${fk.from_col}", txt_hdr)
-                                            v.text("fk_arrow_$fk_ix", "──▶", txt_ai_lbl)
-                                            v.text("fk_to_$fk_ix", "${fk.to_schema}.${fk.to_table}.${fk.to_col}", txt_ok)
+                                            v.text("fk_from_$fk_ix", "${fk.from_schema}.${fk.from_table}.${fk.from_col}", txt_sky)
+                                            v.text("fk_arrow_$fk_ix", "──▶", txt_iris)
+                                            v.text("fk_to_$fk_ix", "${fk.to_schema}.${fk.to_table}.${fk.to_col}", txt_mint)
                                             v.text("fk_con_$fk_ix", "(${fk.constraint_name})", txt_muted)
                                         }
-                                        pill_btn(mut v, "fk_join_$fk_ix", "Preview JOIN", btn_blue, txt_btn, Msg.PreviewFkJoin(fk_ix))
+                                        pill_btn(mut v, "fk_join_$fk_ix", "Preview JOIN", btn_sky, txt_sky, Msg.PreviewFkJoin(fk_ix))
                                     }
                                 }
                             }
                         }
 
-                        // Visual Entity-Relationship Diagram (GPU Canvas Bezier wires + positioned entity cards)
+                        // Dark Contrast Band: Visual Entity-Relationship Diagram (GPU Canvas Bezier wires + entity cards)
                         let layout = build_er_layout(s.rich_tables.view_of(), s.foreign_keys.view_of())
                         if layout.nodes.is_empty() {
                             v.col("er_empty", ui.Box { w: .Fill, h: .Hug, style: bg_card }) { mut v =>
                                 v.text("er_empty_txt", "Connect to a PostgreSQL database to render the ER diagram.", txt_muted)
                             }
                         } else {
-                            v.col("er_canvas_card", ui.Box { w: .Fill, h: .Hug, gap: 8.0, style: bg_card }) { mut v =>
-                                v.text("er_diag_hdr", "Entity-Relationship Diagram (${layout.nodes.len()} Entities · ${layout.edges.len()} Edges)", txt_section)
+                            v.col("er_canvas_card", ui.Box { w: .Fill, h: .Hug, gap: 8.0, style: bg_dark_band }) { mut v =>
+                                v.text("er_diag_hdr", "ENTITY-RELATIONSHIP DIAGRAM (${layout.nodes.len()} ENTITIES · ${layout.edges.len()} EDGES)", txt_dark_hdr)
                                 v.stack("er_stack", ui.Box { w: .Fixed { pt: layout.canvas_w }, h: .Fixed { pt: layout.canvas_h } }) { mut v =>
                                     let edges_for_paint = layout.edges.clone()
                                     v.canvas("er_wires", ui.Size { w: layout.canvas_w, h: layout.canvas_h }, { mut ctx, _t =>
-                                        let st_edge = ui.canvas.StrokeStyle { width: 2.0, ink: ui.Color.from_rgb(0xBF5AF2, 0.85) }
-                                        let st_self = ui.canvas.StrokeStyle { width: 2.0, ink: ui.Color.from_rgb(0x0A84FF, 0.9) }
-                                        let arrow_ink = ui.Color.from_rgb(0xBF5AF2, 0.95)
-                                        let self_ink = ui.Color.from_rgb(0x0A84FF, 0.95)
+                                        let st_edge = ui.canvas.StrokeStyle { width: 1.75, ink: ui.Color.from_rgb(0xA6B0A9, 0.85) }
+                                        let st_self = ui.canvas.StrokeStyle { width: 1.75, ink: ui.Color.from_rgb(0xD8E8FF, 0.9) }
+                                        let arrow_ink = ui.Color.from_rgb(0xD8FF4B, 0.95)
+                                        let self_ink = ui.Color.from_rgb(0xD8E8FF, 0.95)
                                         for e_ix in 0..edges_for_paint.len() {
                                             let e = edges_for_paint[e_ix]
                                             let p0 = ui.canvas.Pt.new(e.from_x, e.from_y)
@@ -717,7 +829,7 @@ pub fn draw(s: AppState, mut v: ui.View<Msg>) {
                                                 let c1 = ui.canvas.Pt.new(e.from_x + 48.0, e.from_y - 16.0)
                                                 let c2 = ui.canvas.Pt.new(e.to_x + 48.0, e.to_y + 16.0)
                                                 ctx.cubic_bezier(p0, c1, c2, p1, st_self)
-                                                ctx.ring(p0, 3.5, 0.0, 6.283, 1.0, st_self)
+                                                ctx.ring(p0, 3.0, 0.0, 6.283, 1.0, st_self)
                                                 let a1 = ui.canvas.Pt.new(e.to_x + 8.0, e.to_y - 4.0)
                                                 let a2 = ui.canvas.Pt.new(e.to_x + 8.0, e.to_y + 4.0)
                                                 ctx.tri_solid(p1, a1, a2, self_ink, 0u32)
@@ -727,7 +839,7 @@ pub fn draw(s: AppState, mut v: ui.View<Msg>) {
                                                 let c1 = ui.canvas.Pt.new(e.from_x + dir * dx, e.from_y)
                                                 let c2 = ui.canvas.Pt.new(e.to_x - dir * dx, e.to_y)
                                                 ctx.cubic_bezier(p0, c1, c2, p1, st_edge)
-                                                ctx.ring(p0, 3.5, 0.0, 6.283, 1.0, st_edge)
+                                                ctx.ring(p0, 3.0, 0.0, 6.283, 1.0, st_edge)
                                                 let back = e.to_x - dir * 8.0
                                                 let a1 = ui.canvas.Pt.new(back, e.to_y - 4.5)
                                                 let a2 = ui.canvas.Pt.new(back, e.to_y + 4.5)
@@ -738,10 +850,10 @@ pub fn draw(s: AppState, mut v: ui.View<Msg>) {
                                     for n_ix in 0..layout.nodes.len() {
                                         let .Some(nd) = layout.nodes.get_view(n_ix) else { continue }
                                         v.col("er_pos_$n_ix", ui.Box { w: .Hug, h: .Hug, pad: ui.Insets { left: nd.x, top: nd.y, right: 0.0, bottom: 0.0, specified: true } }) { mut v =>
-                                            v.col("ent_$n_ix", ui.Box { w: .Fixed { pt: nd.w }, h: .Fixed { pt: nd.h }, gap: 2.0, style: bg_card }) { mut v =>
-                                                v.row("ent_hdr_$n_ix", ui.Box { w: .Fill, h: .Fixed { pt: 28.0 }, justify: .SpaceBetween, align: .Center, style: bg_hdr }) { mut v =>
-                                                    v.text("ent_name_$n_ix", "${nd.schema}.${nd.name}", txt_hdr)
-                                                    v.text("ent_rows_$n_ix", "~${nd.row_estimate}", txt_muted)
+                                            v.col("ent_$n_ix", ui.Box { w: .Fixed { pt: nd.w }, h: .Fixed { pt: nd.h }, gap: 2.0, style: bg_dark_node }) { mut v =>
+                                                v.row("ent_hdr_$n_ix", ui.Box { w: .Fill, h: .Fixed { pt: 28.0 }, justify: .SpaceBetween, align: .Center, style: bg_dark_hdr }) { mut v =>
+                                                    v.text("ent_name_$n_ix", "${nd.schema}.${nd.name}", txt_dark_hdr)
+                                                    v.text("ent_rows_$n_ix", "~${nd.row_estimate}", txt_dark_muted)
                                                 }
                                                 for c_ix in 0..nd.columns.len() {
                                                     let .Some(col) = nd.columns.get_view(c_ix) else { continue }
@@ -754,8 +866,8 @@ pub fn draw(s: AppState, mut v: ui.View<Msg>) {
                                                         }
                                                     }
                                                     v.row("ec_${n_ix}_$c_ix", ui.Box { w: .Fill, h: .Fixed { pt: 20.0 }, justify: .SpaceBetween, align: .Center, pad: ui.Insets.xy(4.0, 0.0) }) { mut v =>
-                                                        v.text("ecn_${n_ix}_$c_ix", if is_fk { "◆ ${col.name}" } else { col.name }, if is_fk { txt_ai_lbl } else { txt_cell })
-                                                        v.text("ect_${n_ix}_$c_ix", col.data_type, txt_muted)
+                                                        v.text("ecn_${n_ix}_$c_ix", if is_fk { "◆ ${col.name}" } else { col.name }, if is_fk { txt_dark_fk } else { txt_dark_hdr })
+                                                        v.text("ect_${n_ix}_$c_ix", col.data_type, txt_dark_muted)
                                                     }
                                                 }
                                             }
@@ -771,10 +883,11 @@ pub fn draw(s: AppState, mut v: ui.View<Msg>) {
                     for t_ix in 0..s.tabs.len() {
                         let .Some(tb) = s.tabs.get_view(t_ix) else { continue }
                         let is_cur = t_ix == s.active_tab
-                        let tab_st = if is_cur { btn_blue } else { btn_gray }
+                        let tab_st = if is_cur { btn_primary } else { btn_secondary }
+                        let tab_txt = if is_cur { txt_on_dark } else { txt_ink }
                         v.row("tab_grp_$t_ix", ui.Box { w: .Hug, h: .Hug, gap: 4.0, align: .Center, style: tab_st }) { mut v =>
                             v.on_click(Msg.SelectTab(t_ix))
-                            v.text("tab_lbl_$t_ix", tb.title, txt_btn)
+                            v.text("tab_lbl_$t_ix", tb.title, tab_txt)
                             if s.tabs.len() > 1 {
                                 v.row("tab_x_$t_ix", ui.Box { w: .Hug, h: .Hug, pad: ui.Insets.xy(4.0, 0.0) }) { mut v =>
                                     v.on_click(Msg.CloseTab(t_ix))
@@ -783,15 +896,15 @@ pub fn draw(s: AppState, mut v: ui.View<Msg>) {
                             }
                         }
                     }
-                    pill_btn(mut v, "new_tab_btn", "+ Tab", btn_gray, txt_btn, Msg.NewTab)
+                    pill_btn(mut v, "new_tab_btn", "+ Tab", btn_secondary, txt_ink, Msg.NewTab)
                     let hist_lbl = if s.show_history { "Hide History" } else { "History (${s.history.len()})" }
-                    pill_btn(mut v, "hist_btn", hist_lbl, btn_gray, txt_btn, Msg.ToggleHistory)
+                    pill_btn(mut v, "hist_btn", hist_lbl, btn_secondary, txt_ink, Msg.ToggleHistory)
                 }
 
                 // Collapsible Query History card
                 if s.show_history {
                     v.col("hist_card", ui.Box { w: .Fill, h: .Hug, gap: 6.0, style: bg_card }) { mut v =>
-                        v.text("hist_hdr", "Recent Queries", txt_section)
+                        v.text("hist_hdr", "RECENT QUERIES", txt_section)
                         if s.history.is_empty() {
                             v.text("hist_empty", "No executed queries yet.", txt_muted)
                         } else {
@@ -809,14 +922,22 @@ pub fn draw(s: AppState, mut v: ui.View<Msg>) {
                     }
                 }
 
-                // Optional collapsible LLM Configuration card
+                // Optional collapsible LLM Configuration card (with masked API Key)
                 if s.show_llm_config {
                     v.col("llm_card", ui.Box { w: .Fill, h: .Hug, gap: 8.0, style: bg_ai_card }) { mut v =>
-                        v.text("llm_hdr", "LLM Connection (OpenAI-Compatible / Ollama / LM Studio)", txt_ai_lbl)
-                        v.row("llm_fields", ui.Box { w: .Fill, h: .Hug, gap: 8.0 }) { mut v =>
+                        v.text("llm_hdr", "LLM PROVIDER (OPENAI-COMPATIBLE / OLLAMA / LM STUDIO)", txt_iris)
+                        v.row("llm_fields", ui.Box { w: .Fill, h: .Hug, gap: 8.0, align: .Center }) { mut v =>
                             v.field("llm_ep", "Endpoint URL", s.llm.endpoint, ui.FieldSpec { w: .Fill, h: .Fixed { pt: 36.0 }, style: bg_field }, { move val => Msg.SetLlmEndpoint(move val) })
                             v.field("llm_mod", "Model (e.g. gpt-4o-mini)", s.llm.model, ui.FieldSpec { w: .Fixed { pt: 200.0 }, h: .Fixed { pt: 36.0 }, style: bg_field }, { move val => Msg.SetLlmModel(move val) })
-                            v.field("llm_key", "API Key (optional)", s.llm.api_key, ui.FieldSpec { w: .Fixed { pt: 200.0 }, h: .Fixed { pt: 36.0 }, style: bg_field }, { move val => Msg.SetLlmKey(move val) })
+                            if s.editing_api_key || s.show_api_key {
+                                v.field("llm_key", "API Key (optional)", s.llm.api_key, ui.FieldSpec { w: .Fixed { pt: 210.0 }, h: .Fixed { pt: 36.0 }, style: bg_field }, { move val => Msg.SetLlmKey(move val) })
+                                pill_btn(mut v, "llm_key_done", "Hide", btn_secondary, txt_ink, Msg.ToggleEditApiKey)
+                            } else {
+                                v.row("llm_key_mask", ui.Box { w: .Fixed { pt: 170.0 }, h: .Fixed { pt: 36.0 }, align: .Center, style: bg_field }) { mut v =>
+                                    v.text("llm_key_dots", mask_secret(s.llm.api_key), txt_muted)
+                                }
+                                pill_btn(mut v, "llm_key_edit", "Edit Key", btn_secondary, txt_ink, Msg.ToggleEditApiKey)
+                            }
                         }
                     }
                 }
@@ -824,25 +945,25 @@ pub fn draw(s: AppState, mut v: ui.View<Msg>) {
                 // Ask AI (Natural Language -> Schema RAG -> SQL) card
                 v.col("ai_card", ui.Box { w: .Fill, h: .Hug, gap: 8.0, style: bg_ai_card }) { mut v =>
                     v.row("ai_row", ui.Box { w: .Fill, h: .Hug, gap: 8.0, align: .Center }) { mut v =>
-                        v.text("ai_lbl", "✦ Ask AI", txt_ai_lbl)
+                        v.text("ai_lbl", "✦ ASK AI", txt_iris)
                         v.field("nl_input", "Ask in plain English — uses schema vector RAG", s.prompt, ui.FieldSpec { w: .Fill, h: .Fixed { pt: 36.0 }, style: bg_field }, { move val => Msg.SetPrompt(move val) })
-                        pill_btn(mut v, "ai_sql_btn", "Generate SQL", btn_gray, txt_btn, Msg.AskAiSql)
-                        pill_btn(mut v, "ai_run_btn", "Ask & Run", btn_ai, txt_btn, Msg.AskAiAndRun)
+                        pill_btn(mut v, "ai_sql_btn", "Generate SQL", btn_secondary, txt_ink, Msg.AskAiSql)
+                        pill_btn(mut v, "ai_run_btn", "Ask & Run", btn_iris, txt_iris, Msg.AskAiAndRun)
                     }
                 }
 
                 // SQL Editor card
                 v.col("sql_card", ui.Box { w: .Fill, h: .Hug, gap: 10.0, style: bg_card }) { mut v =>
                     v.row("sql_actions", ui.Box { w: .Fill, h: .Hug, gap: 8.0, align: .Center }) { mut v =>
-                        v.text("sql_lbl", "SQL Editor", txt_section)
+                        v.text("sql_lbl", "SQL EDITOR", txt_section)
                         if s.sql_risk is .Destructive(_) {
-                            pill_btn(mut v, "confirm_run_btn", "⚠ Confirm & Run", btn_red, txt_btn, Msg.ForceRunQuery)
+                            pill_btn(mut v, "confirm_run_btn", "⚠ Confirm & Run", btn_danger, txt_on_dark, Msg.ForceRunQuery)
                         } else {
-                            pill_btn(mut v, "run_btn", "▶ Run", btn_blue, txt_btn, Msg.RunQuery)
+                            pill_btn(mut v, "run_btn", "▶ Run", btn_primary, txt_on_dark, Msg.RunQuery)
                         }
-                        pill_btn(mut v, "p_ver", "Version", btn_gray, txt_btn, Msg.PresetVersion)
-                        pill_btn(mut v, "p_tbl", "Schemas", btn_gray, txt_btn, Msg.PresetTables)
-                        pill_btn(mut v, "p_act", "Activity", btn_gray, txt_btn, Msg.PresetActivity)
+                        pill_btn(mut v, "p_ver", "Version", btn_secondary, txt_ink, Msg.PresetVersion)
+                        pill_btn(mut v, "p_tbl", "Schemas", btn_secondary, txt_ink, Msg.PresetTables)
+                        pill_btn(mut v, "p_act", "Activity", btn_secondary, txt_ink, Msg.PresetActivity)
                     }
                     v.field("sql_input", "SELECT * FROM ...", s.sql, ui.FieldSpec { w: .Fill, h: .Fixed { pt: 40.0 }, style: bg_field }, { move val => Msg.SetSql(move val) })
                 }
@@ -870,23 +991,23 @@ pub fn draw(s: AppState, mut v: ui.View<Msg>) {
                     let end_ix = if start_ix + s.page_size < total { start_ix + s.page_size } else { total }
                     v.row("pager", ui.Box { w: .Hug, h: .Hug, gap: 8.0, align: .Center }) { mut v =>
                         v.text("page_info", if total == 0 { "0 rows" } else { "Rows ${start_ix + 1}–$end_ix of $total" }, txt_muted)
-                        pill_btn(mut v, "exp_csv", "Export CSV", btn_gray, txt_btn, Msg.ExportCsv)
-                        pill_btn(mut v, "exp_json", "Export JSON", btn_gray, txt_btn, Msg.ExportJson)
-                        pill_btn(mut v, "prev_btn", "‹ Prev", btn_gray, txt_btn, Msg.PrevPage)
-                        pill_btn(mut v, "next_btn", "Next ›", btn_gray, txt_btn, Msg.NextPage)
+                        pill_btn(mut v, "exp_csv", "Export CSV", btn_secondary, txt_ink, Msg.ExportCsv)
+                        pill_btn(mut v, "exp_json", "Export JSON", btn_secondary, txt_ink, Msg.ExportJson)
+                        pill_btn(mut v, "prev_btn", "‹ Prev", btn_secondary, txt_ink, Msg.PrevPage)
+                        pill_btn(mut v, "next_btn", "Next ›", btn_secondary, txt_ink, Msg.NextPage)
                     }
                 }
 
                 // Results grid card
-                v.scroll("grid_scroll", ui.Box { w: .Fill, h: .Fill, gap: 4.0, style: bg_card }) { mut v =>
+                v.scroll("grid_scroll", ui.Box { w: .Fill, h: .Fill, gap: 0.0, style: bg_card }) { mut v =>
                     if s.grid.columns.is_empty() {
-                        v.text("empty_grid", "Run a query, ask AI in natural language, or tap a table on the left.", txt_muted)
+                        v.text("empty_grid", "Run a query, ask AI in natural language, or select a table on the left.", txt_muted)
                     } else {
                         v.row("hdr_row", ui.Box { w: .Fill, h: .Hug, gap: 8.0, style: bg_hdr }) { mut v =>
                             for c_ix in 0..s.grid.columns.len() {
                                 let .Some(col_name) = s.grid.columns.get_view(c_ix) else { continue }
                                 v.col("hc_$c_ix", ui.Box { w: .Fixed { pt: 160.0 }, h: .Hug }) { mut v =>
-                                    v.text("ht_$c_ix", col_name, txt_hdr)
+                                    v.text("ht_$c_ix", col_name, txt_sky)
                                 }
                             }
                         }
