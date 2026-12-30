@@ -3,10 +3,14 @@ namespace pgblood
 pub enum Msg {
     SetUrl(str)
     SetSql(str)
-    SetSqlLine(u64, str)
-    InsertSqlLineAfter(u64)
-    RemoveSqlLine(u64)
-    FocusSqlLine(u64)
+    SqlInsertText(str)
+    SqlBackspace
+    SqlDelete
+    SqlMoveCaret(i64)
+    SqlMoveVert(i64)
+    SqlLineEdge(bool)
+    SqlFocusAt(f32, f32)
+    SqlFocusChange(bool)
     FormatSql
     FocusTarget(str)
     SetPrompt(str)
@@ -60,7 +64,9 @@ pub struct AppState {
     pub onboarded: bool = false
     pub url: str = "postgres://postgres:postgres@localhost:5432/postgres?sslmode=prefer"
     pub sql: str = "SELECT version();"
-    pub sql_lines: Vec<str> = ["SELECT version();"]
+    pub sql_caret: u64 = 17
+    pub sql_focused: bool = false
+    pub sql_issues: Vec<SqlSyntaxIssue> = []
     pub sql_risk: SqlRisk = .Safe
     pub prompt: str = ""
     pub llm: LlmConfig = LlmConfig {}
@@ -218,8 +224,21 @@ fn do_run_query(mut s: AppState, mut conn_slot: Option<pg.Conn>) needs { std.sys
 
 fn set_sql_text(mut s: AppState, move q: str) {
     s.sql_risk = analyze_sql_safety(q)
-    s.sql_lines = split_sql_lines(q)
+    s.sql_issues = check_sql_syntax(q)
+    s.sql_caret = q.len()
     s.sql = move q
+}
+
+fn insert_at_caret(mut s: AppState, ins: str) {
+    let n = s.sql.len()
+    let c = if s.sql_caret <= n { std.text.floor_char_boundary(s.sql, s.sql_caret) } else { n }
+    let before = s.sql[0..c]
+    let after = s.sql[c..n]
+    let next = "$before$ins$after"
+    s.sql_risk = analyze_sql_safety(next)
+    s.sql_issues = check_sql_syntax(next)
+    s.sql = move next
+    s.sql_caret = c + ins.len()
 }
 
 fn do_ask_ai(mut s: AppState, mut conn_slot: Option<pg.Conn>, run_after: bool) needs { http.Client, std.sys.Net, std.sys.Poll, std.sys.Clock, tls.Tls } {
@@ -272,7 +291,8 @@ fn load_active_tab(mut s: AppState) {
     }
     let .Some(t) = s.tabs.get_view(s.active_tab) else { return }
     s.sql = t.sql.clone()
-    s.sql_lines = split_sql_lines(s.sql)
+    s.sql_issues = check_sql_syntax(s.sql)
+    s.sql_caret = s.sql.len()
     s.sql_risk = analyze_sql_safety(s.sql)
     s.prompt = t.prompt.clone()
     s.grid = GridData {
@@ -285,62 +305,98 @@ fn load_active_tab(mut s: AppState) {
     s.page = t.page
 }
 
-fn sql_line_id(ix: u64) -> ui.Id {
-    ui.key("root").child("body").child("workspace").child("sql_card").child("sql_lines_scroll").child("sql_lr_$ix").child("sql_line_$ix")
+fn sql_area_id() -> ui.Id {
+    ui.key("root").child("body").child("workspace").child("sql_card").child("sql_area")
 }
 
 pub fn on_msg(mut s: AppState, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
     match move msg {
         .SetUrl(u) => s.url = move u
         .SetSql(q) => set_sql_text(mut s, move q)
-        .SetSqlLine(ix, line_val) => {
-            if ix < s.sql_lines.len() {
-                s.sql_lines[ix] = move line_val
-                let joined = join_sql_lines(s.sql_lines.view_of())
-                s.sql_risk = analyze_sql_safety(joined)
-                s.sql = move joined
+        .SqlInsertText(txt) => {
+            insert_at_caret(mut s, txt)
+        }
+        .SqlBackspace => {
+            let n = s.sql.len()
+            let c = if s.sql_caret <= n { std.text.floor_char_boundary(s.sql, s.sql_caret) } else { n }
+            if c > 0 {
+                let prev = std.text.floor_char_boundary(s.sql, c - 1)
+                let before = s.sql[0..prev]
+                let after = s.sql[c..n]
+                let next = "$before$after"
+                s.sql_risk = analyze_sql_safety(next)
+                s.sql_issues = check_sql_syntax(next)
+                s.sql = move next
+                s.sql_caret = prev
             }
         }
-        .InsertSqlLineAfter(ix) => {
-            let next_lines: Vec<str> = Vec.with_capacity(s.sql_lines.len() + 1)
-            for i in 0..s.sql_lines.len() {
-                next_lines.push(s.sql_lines[i].clone())
-                if i == ix {
-                    next_lines.push("")
+        .SqlDelete => {
+            let n = s.sql.len()
+            let c = if s.sql_caret <= n { std.text.floor_char_boundary(s.sql, s.sql_caret) } else { n }
+            if c < n {
+                let dec = std.text.decode_char(s.sql, c)
+                let next_pos = c + dec.len
+                let before = s.sql[0..c]
+                let after = s.sql[next_pos..n]
+                let next = "$before$after"
+                s.sql_risk = analyze_sql_safety(next)
+                s.sql_issues = check_sql_syntax(next)
+                s.sql = move next
+            }
+        }
+        .SqlMoveCaret(delta) => {
+            let n = s.sql.len()
+            if delta < 0 {
+                let step = (0 - delta).to_u64()
+                if s.sql_caret >= step {
+                    s.sql_caret = std.text.floor_char_boundary(s.sql, s.sql_caret - step)
+                } else {
+                    s.sql_caret = 0
+                }
+            } else {
+                let step = delta.to_u64()
+                if s.sql_caret + step <= n {
+                    s.sql_caret = std.text.floor_char_boundary(s.sql, s.sql_caret + step)
+                } else {
+                    s.sql_caret = n
                 }
             }
-            if next_lines.is_empty() {
-                next_lines.push("")
-            }
-            s.sql_lines = move next_lines
-            let joined = join_sql_lines(s.sql_lines.view_of())
-            s.sql_risk = analyze_sql_safety(joined)
-            s.sql = move joined
-            let target = if ix + 1 < s.sql_lines.len() { ix + 1 } else { 0 }
-            cmds.focus(sql_line_id(target))
         }
-        .RemoveSqlLine(ix) => {
-            if s.sql_lines.len() <= 1 || ix >= s.sql_lines.len() {
-                return
-            }
-            let next_lines: Vec<str> = Vec.with_capacity(s.sql_lines.len() - 1)
-            for i in 0..s.sql_lines.len() {
-                if i != ix {
-                    next_lines.push(s.sql_lines[i].clone())
+        .SqlMoveVert(delta) => {
+            s.sql_caret = move_caret_vert(s.sql, s.sql_caret, delta)
+        }
+        .SqlLineEdge(to_end) => {
+            let lines = split_sql_lines(s.sql)
+            let (cur_l, _) = caret_line_and_col(s.sql, s.sql_caret)
+            let offset: u64 = 0
+            for i in 0..cur_l {
+                if i < lines.len() {
+                    offset += lines[i].len() + 1
                 }
             }
-            s.sql_lines = move next_lines
-            let joined = join_sql_lines(s.sql_lines.view_of())
-            s.sql_risk = analyze_sql_safety(joined)
-            s.sql = move joined
-            let target = if ix > 0 { ix - 1 } else { 0 }
-            cmds.focus(sql_line_id(target))
-        }
-        .FocusSqlLine(ix) => {
-            if ix < s.sql_lines.len() {
-                cmds.focus(sql_line_id(ix))
+            if to_end && cur_l < lines.len() {
+                s.sql_caret = offset + lines[cur_l].len()
+            } else {
+                s.sql_caret = offset
             }
         }
+        .SqlFocusAt(x, y) => {
+            cmds.focus(sql_area_id())
+            s.sql_focused = true
+            let lines = split_sql_lines(s.sql)
+            let row_f = if y > 10.0 { (y - 10.0) / 20.0 } else { 0.0 }
+            let row_ix = row_f.to_u64()
+            let target_l = if row_ix < lines.len() { row_ix } else if lines.len() > 0 { lines.len() - 1 } else { 0 }
+            let col_f = if x > 44.0 { (x - 44.0) / 7.2 } else { 0.0 }
+            let col_ix = col_f.to_u64()
+            let offset: u64 = 0
+            for i in 0..target_l {
+                offset += lines[i].len() + 1
+            }
+            let clamped_c = if col_ix < lines[target_l].len() { col_ix } else { lines[target_l].len() }
+            s.sql_caret = std.text.floor_char_boundary(s.sql, offset + clamped_c)
+        }
+        .SqlFocusChange(focused) => s.sql_focused = focused
         .FormatSql => {
             let fmt = format_sql_multiline(s.sql)
             set_sql_text(mut s, move fmt)
@@ -351,7 +407,7 @@ pub fn on_msg(mut s: AppState, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             } else if name == "nl" {
                 cmds.focus(ui.key("root").child("body").child("workspace").child("ai_card").child("ai_row").child("nl_input"))
             } else if name == "sql0" {
-                cmds.focus(sql_line_id(0))
+                cmds.focus(sql_area_id())
             } else if name == "ob_url" {
                 cmds.focus(ui.key("onboard_root").child("onboard_card").child("ob_db_sec").child("ob_url"))
             } else if name == "ob_ep" {
@@ -1033,43 +1089,160 @@ pub fn draw(s: AppState, mut v: ui.View<Msg>) {
                     }
                 }
 
-                // Multiline SQL Editor card
+                // Unified SQL Text Area with Syntax Highlighting, Auto-Indent & Diagnostics
+                let bg_sql_area = v.style(ui.Style {
+                    bg: .Some(ui.Color.from_rgb(0x181D1A, 1.0)),
+                    pad: ui.Insets.xy(12.0, 10.0),
+                    radius: 8.0,
+                    corners: .Rounded,
+                    border_w: 1.0,
+                    border: .Some(ui.Color.from_rgb(if s.sql_focused { 0xD8FF4B } else { 0x2C352F }, 1.0)),
+                })
+                let syn_kw = v.style(ui.Style { color: .Some(ui.Color.from_rgb(0xD8E8FF, 1.0)), font: ui.Font.sized(13.0, 1) })
+                let syn_str = v.style(ui.Style { color: .Some(ui.Color.from_rgb(0xDFF5E8, 1.0)), font: ui.Font.sized(13.0, 0) })
+                let syn_num = v.style(ui.Style { color: .Some(ui.Color.from_rgb(0xE8E0FA, 1.0)), font: ui.Font.sized(13.0, 0) })
+                let syn_fn = v.style(ui.Style { color: .Some(ui.Color.from_rgb(0xD8FF4B, 1.0)), font: ui.Font.sized(13.0, 0) })
+                let syn_cmt = v.style(ui.Style { color: .Some(ui.Color.from_rgb(0x79837C, 1.0)), font: ui.Font.sized(13.0, 0) })
+                let syn_op = v.style(ui.Style { color: .Some(ui.Color.from_rgb(0xA6B0A9, 1.0)), font: ui.Font.sized(13.0, 0) })
+                let syn_plain = v.style(ui.Style { color: .Some(ui.Color.from_rgb(0xF4F5F0, 1.0)), font: ui.Font.sized(13.0, 0) })
+                let syn_caret = v.style(ui.Style { color: .Some(ui.Color.from_rgb(0xD8FF4B, 1.0)), font: ui.Font.sized(13.0, 1) })
+                let syn_err_ln = v.style(ui.Style { color: .Some(ui.Color.from_rgb(0xFF5A36, 1.0)), font: ui.Font.sized(12.0, 1) })
+
+                let sql_lines = split_sql_lines(s.sql)
+                let (caret_ln, caret_col) = caret_line_and_col(s.sql, s.sql_caret)
+                let sql_snapshot = s.sql.clone()
+                let caret_snapshot = s.sql_caret
+
                 v.col("sql_card", ui.Box { w: .Fill, h: .Hug, gap: 8.0, style: bg_card }) { mut v =>
                     v.row("sql_actions", ui.Box { w: .Fill, h: .Hug, gap: 8.0, align: .Center }) { mut v =>
-                        v.text("sql_lbl", "SQL EDITOR (${s.sql_lines.len()}L)", txt_section)
+                        v.text("sql_lbl", "SQL EDITOR (${sql_lines.len()}L)", txt_section)
                         if s.sql_risk is .Destructive(_) {
                             pill_btn(mut v, "confirm_run_btn", "⚠ Confirm & Run", btn_danger, txt_on_dark, Msg.ForceRunQuery)
                         } else {
                             pill_btn(mut v, "run_btn", "▶ Run (⌘↵)", btn_primary, txt_on_dark, Msg.RunQuery)
                         }
-                        let last_ix = if s.sql_lines.len() > 0 { s.sql_lines.len() - 1 } else { 0 }
-                        pill_btn(mut v, "add_line_btn", "+ Line", btn_secondary, txt_ink, Msg.InsertSqlLineAfter(last_ix))
-                        pill_btn(mut v, "fmt_sql_btn", "Format SQL", btn_secondary, txt_ink, Msg.FormatSql)
+                        pill_btn(mut v, "fmt_sql_btn", "Format & Indent", btn_secondary, txt_ink, Msg.FormatSql)
                         pill_btn(mut v, "p_ver", "Version", btn_secondary, txt_ink, Msg.PresetVersion)
                         pill_btn(mut v, "p_tbl", "Schemas", btn_secondary, txt_ink, Msg.PresetTables)
                         pill_btn(mut v, "p_act", "Activity", btn_secondary, txt_ink, Msg.PresetActivity)
                     }
-                    v.scroll("sql_lines_scroll", ui.Box { w: .Fill, h: .Hug, max_h: 176.0, gap: 3.0 }) { mut v =>
-                        for l_ix in 0..s.sql_lines.len() {
-                            let .Some(line_txt) = s.sql_lines.get_view(l_ix) else { continue }
-                            v.row("sql_lr_$l_ix", ui.Box { w: .Fill, h: .Hug, gap: 6.0, align: .Center }) { mut v =>
-                                v.col("sql_ln_$l_ix", ui.Box { w: .Fixed { pt: 26.0 }, h: .Hug, align: .End }) { mut v =>
-                                    v.text("sql_lnt_$l_ix", "${l_ix + 1}", txt_muted)
+                    v.col("sql_area", ui.Box { w: .Fill, h: .Hug, min_h: 112.0, max_h: 210.0, gap: 2.0, style: bg_sql_area }) { mut v =>
+                        v.on_input(|move ev| {
+                            match ev.kind {
+                                .Down { .. } => .Send(Msg.SqlFocusAt(ev.x, ev.y))
+                                .Focus => .Send(Msg.SqlFocusChange(true))
+                                .Blur => .Send(Msg.SqlFocusChange(false))
+                                .Text { text } => .Send(Msg.SqlInsertText(move text))
+                                .Key { key, .. } => {
+                                    match key {
+                                        .Enter => {
+                                            if ev.mods.cmd {
+                                                .Send(Msg.RunQuery)
+                                            } else {
+                                                let ind = line_indent_for_newline(sql_snapshot, caret_snapshot)
+                                                .Send(Msg.SqlInsertText("\n$ind"))
+                                            }
+                                        }
+                                        .Tab => .Send(Msg.SqlInsertText("  "))
+                                        .Space => .Send(Msg.SqlInsertText(" "))
+                                        .Backspace => .Send(Msg.SqlBackspace)
+                                        .Delete => .Send(Msg.SqlDelete)
+                                        .Left => {
+                                            if ev.mods.cmd {
+                                                .Send(Msg.SqlLineEdge(false))
+                                            } else if ev.mods.opt {
+                                                .Send(Msg.SqlMoveCaret(-4))
+                                            } else {
+                                                .Send(Msg.SqlMoveCaret(-1))
+                                            }
+                                        }
+                                        .Right => {
+                                            if ev.mods.cmd {
+                                                .Send(Msg.SqlLineEdge(true))
+                                            } else if ev.mods.opt {
+                                                .Send(Msg.SqlMoveCaret(4))
+                                            } else {
+                                                .Send(Msg.SqlMoveCaret(1))
+                                            }
+                                        }
+                                        .Home => .Send(Msg.SqlLineEdge(false))
+                                        .End => .Send(Msg.SqlLineEdge(true))
+                                        .Up => .Send(Msg.SqlMoveVert(-1))
+                                        .Down => .Send(Msg.SqlMoveVert(1))
+                                        _ => .Pass
+                                    }
                                 }
-                                v.field("sql_line_$l_ix", if l_ix == 0 { "SELECT * FROM ..." } else { "" }, line_txt, ui.FieldSpec { w: .Fill, h: .Fixed { pt: 30.0 }, style: bg_field }, { move val => Msg.SetSqlLine(l_ix, move val) })
-                                v.key(.Enter, ui.Mods {}, Msg.InsertSqlLineAfter(l_ix))
-                                v.key(.Enter, ui.Mods { cmd: true }, Msg.RunQuery)
-                                if l_ix > 0 {
-                                    v.key(.Up, ui.Mods {}, Msg.FocusSqlLine(l_ix - 1))
+                                _ => .Pass
+                            }
+                        })
+                        v.scroll("sql_scroll", ui.Box { w: .Fill, h: .Hug, max_h: 190.0, gap: 2.0 }) { mut v =>
+                            let lexer = syntax.start("sql")
+                            for l_ix in 0..sql_lines.len() {
+                                let line_num = l_ix + 1
+                                let line_has_err = false
+                                for iss_ix in 0..s.sql_issues.len() {
+                                    if s.sql_issues[iss_ix].line == line_num {
+                                        line_has_err = true
+                                        break
+                                    }
                                 }
-                                if l_ix + 1 < s.sql_lines.len() {
-                                    v.key(.Down, ui.Mods {}, Msg.FocusSqlLine(l_ix + 1))
-                                }
-                                v.key(.Tab, ui.Mods {}, Msg.FocusTarget("url"))
-                                if s.sql_lines.len() > 1 {
-                                    pill_btn(mut v, "sql_del_$l_ix", "×", btn_secondary, txt_muted, Msg.RemoveSqlLine(l_ix))
+                                let .Some(line_str) = sql_lines.get_view(l_ix) else { continue }
+                                let spans: Vec<syntax.Span> = []
+                                syntax.lex_line(mut lexer, line_str, mut spans)
+
+                                v.row("sl_$l_ix", ui.Box { w: .Fill, h: .Fixed { pt: 20.0 }, gap: 0.0, align: .Center }) { mut v =>
+                                    v.col("sln_$l_ix", ui.Box { w: .Fixed { pt: 30.0 }, h: .Hug, align: .End, pad: ui.Insets.xy(6.0, 0.0) }) { mut v =>
+                                        v.text("slnt_$l_ix", "$line_num", if line_has_err { syn_err_ln } else { txt_dark_muted })
+                                    }
+                                    let is_caret_line = s.sql_focused && l_ix == caret_ln
+                                    let pos: u64 = 0
+                                    for sp_ix in 0..spans.len() {
+                                        let sp = spans[sp_ix]
+                                        if sp.start > pos {
+                                            let gap_txt = line_str[pos..sp.start]
+                                            v.text("sg_${l_ix}_$sp_ix", gap_txt, syn_plain)
+                                        }
+                                        let tok_txt = line_str[sp.start..sp.end]
+                                        let tok_st = match sp.tone {
+                                            .Keyword => syn_kw
+                                            .StringLit => syn_str
+                                            .Number | .Constant => syn_num
+                                            .Function | .Type => syn_fn
+                                            .Comment => syn_cmt
+                                            .Operator | .Punctuation => syn_op
+                                            _ => syn_plain
+                                        }
+                                        if is_caret_line && caret_col >= sp.start && caret_col < sp.end {
+                                            let left_p = line_str[sp.start..caret_col]
+                                            let right_p = line_str[caret_col..sp.end]
+                                            if !left_p.is_empty() {
+                                                v.text("stl_${l_ix}_$sp_ix", left_p, tok_st)
+                                            }
+                                            v.text("sc_${l_ix}_$sp_ix", "|", syn_caret)
+                                            if !right_p.is_empty() {
+                                                v.text("str_${l_ix}_$sp_ix", right_p, tok_st)
+                                            }
+                                        } else {
+                                            v.text("st_${l_ix}_$sp_ix", tok_txt, tok_st)
+                                        }
+                                        pos = sp.end
+                                    }
+                                    if pos < line_str.len() {
+                                        v.text("st_tail_$l_ix", line_str[pos..line_str.len()], syn_plain)
+                                    }
+                                    if is_caret_line && caret_col >= line_str.len() {
+                                        v.text("sc_end_$l_ix", "|", syn_caret)
+                                    }
                                 }
                             }
+                        }
+                    }
+                    // SQL Syntax Diagnostics Strip
+                    if !s.sql_issues.is_empty() {
+                        let iss = s.sql_issues[0]
+                        v.row("syn_err_bar", ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween, align: .Center, style: bg_warn_red }) { mut v =>
+                            v.text("syn_err_txt", "✕ Syntax Issue (Line ${iss.line}:${iss.col}): ${iss.message}", txt_red)
+                            v.text("syn_err_cnt", "${s.sql_issues.len()} issue(s)", txt_red)
                         }
                     }
                 }
@@ -1213,11 +1386,13 @@ fn render_preview_bgra(raw_path: str, mode: str) -> u8 needs { ui.WindowHost, st
     } else {
         AppState {
             onboarded: true,
+            sql_focused: true,
             url: "postgres://rag_user@localhost:5432/rag_platform?sslmode=prefer",
-            prompt: "Delete all stale chunks older than 30 days",
-            sql: "DELETE FROM public.document_chunks\nWHERE created_at < now() - interval '30 days';",
-            sql_lines: ["DELETE FROM public.document_chunks", "WHERE created_at < now() - interval '30 days';"],
-            sql_risk: analyze_sql_safety("DELETE FROM public.document_chunks\nWHERE created_at < now() - interval '30 days';"),
+            prompt: "Select chunks with missing closing quote to test syntax check",
+            sql: "SELECT id, doc_id, chunk_index\nFROM public.document_chunks\nWHERE status = 'active\n  AND token_count > 100\nLIMIT 50;",
+            sql_caret: 76,
+            sql_issues: check_sql_syntax("SELECT id, doc_id, chunk_index\nFROM public.document_chunks\nWHERE status = 'active\n  AND token_count > 100\nLIMIT 50;"),
+            sql_risk: analyze_sql_safety("SELECT id, doc_id, chunk_index\nFROM public.document_chunks\nWHERE status = 'active\n  AND token_count > 100\nLIMIT 50;"),
             status: "Blocked auto-run: review destructive/mutating SQL warning below",
             rag_status: "RAG: 4 vectorized · matched 2",
             connected: true,

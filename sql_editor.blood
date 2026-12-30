@@ -1,5 +1,11 @@
 namespace pgblood
 
+pub struct SqlSyntaxIssue {
+    pub line: u64
+    pub col: u64
+    pub message: str
+}
+
 pub fn split_sql_lines(sql: str) -> Vec<str> {
     if sql.is_empty() {
         return [""]
@@ -15,20 +21,6 @@ pub fn split_sql_lines(sql: str) -> Vec<str> {
     out
 }
 
-pub fn join_sql_lines(lines: [str]) -> str {
-    if lines.is_empty() {
-        return ""
-    }
-    let out = ""
-    for i in 0..lines.len() {
-        if i > 0 {
-            out.push("\n")
-        }
-        out.push(lines[i])
-    }
-    out
-}
-
 pub fn format_sql_multiline(sql: str) -> str {
     let trimmed = sql.trim()
     if trimmed.is_empty() {
@@ -37,13 +29,17 @@ pub fn format_sql_multiline(sql: str) -> str {
     let s = trimmed.replace("; ", ";\n")
     s = s.replace(" FROM ", "\nFROM ")
     s = s.replace(" from ", "\nFROM ")
-    s = s.replace(" LEFT JOIN ", "\nLEFT JOIN ")
-    s = s.replace(" left join ", "\nLEFT JOIN ")
-    s = s.replace(" INNER JOIN ", "\nINNER JOIN ")
-    s = s.replace(" JOIN ", "\nJOIN ")
-    s = s.replace(" join ", "\nJOIN ")
+    s = s.replace(" LEFT JOIN ", "\n  LEFT\x01JOIN ")
+    s = s.replace(" left join ", "\n  LEFT\x01JOIN ")
+    s = s.replace(" INNER JOIN ", "\n  INNER\x01JOIN ")
+    s = s.replace(" inner join ", "\n  INNER\x01JOIN ")
+    s = s.replace(" JOIN ", "\n  JOIN ")
+    s = s.replace(" join ", "\n  JOIN ")
+    s = s.replace("\x01", " ")
     s = s.replace(" WHERE ", "\nWHERE ")
     s = s.replace(" where ", "\nWHERE ")
+    s = s.replace(" AND ", "\n  AND ")
+    s = s.replace(" and ", "\n  AND ")
     s = s.replace(" GROUP BY ", "\nGROUP BY ")
     s = s.replace(" group by ", "\nGROUP BY ")
     s = s.replace(" ORDER BY ", "\nORDER BY ")
@@ -53,21 +49,246 @@ pub fn format_sql_multiline(sql: str) -> str {
     s
 }
 
-test "split_sql_lines and join_sql_lines round-trip multiline SQL" {
-    let q = "SELECT id, title\nFROM public.documents\nLIMIT 20;"
-    let lines = split_sql_lines(q)
-    assert lines.len() == 3
-    assert lines[0] == "SELECT id, title"
-    assert lines[1] == "FROM public.documents"
-    assert lines[2] == "LIMIT 20;"
-    assert join_sql_lines(lines.view_of()) == q
+pub fn check_sql_syntax(sql: str) -> Vec<SqlSyntaxIssue> {
+    let issues: Vec<SqlSyntaxIssue> = []
+    let trimmed = sql.trim()
+    if trimmed.is_empty() {
+        return issues
+    }
+
+    let bytes = std.bytes.of_str(sql)
+    let n = bytes.len()
+    let line: u64 = 1
+    let col: u64 = 1
+
+    let in_str = false
+    let str_line: u64 = 1
+    let str_col: u64 = 1
+
+    let in_line_cmt = false
+    let in_blk_cmt = false
+    let blk_line: u64 = 1
+    let blk_col: u64 = 1
+
+    let paren_lines: Vec<u64> = []
+    let paren_cols: Vec<u64> = []
+
+    let i: u64 = 0
+    while i < n {
+        let ch = bytes[i]
+        let next_ch: u8 = if i + 1 < n { bytes[i + 1] } else { 0u8 }
+
+        if ch == 10u8 {
+            in_line_cmt = false
+            line += 1
+            col = 1
+            i += 1
+            continue
+        }
+
+        if in_line_cmt {
+            col += 1
+            i += 1
+            continue
+        }
+
+        if in_blk_cmt {
+            if ch == 42u8 && next_ch == 47u8 {
+                in_blk_cmt = false
+                col += 2
+                i += 2
+                continue
+            }
+            col += 1
+            i += 1
+            continue
+        }
+
+        if in_str {
+            if ch == 39u8 {
+                if next_ch == 39u8 {
+                    col += 2
+                    i += 2
+                    continue
+                }
+                in_str = false
+            }
+            col += 1
+            i += 1
+            continue
+        }
+
+        // Line comment --
+        if ch == 45u8 && next_ch == 45u8 {
+            in_line_cmt = true
+            col += 2
+            i += 2
+            continue
+        }
+
+        // Block comment /*
+        if ch == 47u8 && next_ch == 42u8 {
+            in_blk_cmt = true
+            blk_line = line
+            blk_col = col
+            col += 2
+            i += 2
+            continue
+        }
+
+        // Single-quoted string '
+        if ch == 39u8 {
+            in_str = true
+            str_line = line
+            str_col = col
+            col += 1
+            i += 1
+            continue
+        }
+
+        // Parentheses ( )
+        if ch == 40u8 {
+            paren_lines.push(line)
+            paren_cols.push(col)
+        } else if ch == 41u8 {
+            if paren_lines.is_empty() {
+                issues.push(SqlSyntaxIssue {
+                    line: line,
+                    col: col,
+                    message: "Unexpected closing ')' without matching '('",
+                })
+            } else {
+                let _ = paren_lines.pop() catch { std.NotFound { .. } => 0 }
+                let _ = paren_cols.pop() catch { std.NotFound { .. } => 0 }
+            }
+        }
+
+        col += 1
+        i += 1
+    }
+
+    if in_str {
+        issues.push(SqlSyntaxIssue {
+            line: str_line,
+            col: str_col,
+            message: "Unclosed string literal (missing closing ')",
+        })
+    }
+    if in_blk_cmt {
+        issues.push(SqlSyntaxIssue {
+            line: blk_line,
+            col: blk_col,
+            message: "Unclosed block comment (missing */)",
+        })
+    }
+    if !paren_lines.is_empty() {
+        let last_ix = paren_lines.len() - 1
+        issues.push(SqlSyntaxIssue {
+            line: paren_lines[last_ix],
+            col: paren_cols[last_ix],
+            message: "Unclosed '(' (missing matching ')')",
+        })
+    }
+
+    // Check line-level clause issues & typos
+    let lines = split_sql_lines(sql)
+    for l_ix in 0..lines.len() {
+        let ln = std.text.ascii_lower_str(lines[l_ix].trim())
+        if ln.starts_with("slect ") || ln == "slect" || ln.starts_with("selec ") {
+            issues.push(SqlSyntaxIssue { line: l_ix + 1, col: 1, message: "Possible typo: did you mean SELECT?" })
+        } else if ln.starts_with("delet ") || ln.starts_with("delte ") {
+            issues.push(SqlSyntaxIssue { line: l_ix + 1, col: 1, message: "Possible typo: did you mean DELETE?" })
+        } else if ln.starts_with("updat ") || ln.starts_with("updte ") {
+            issues.push(SqlSyntaxIssue { line: l_ix + 1, col: 1, message: "Possible typo: did you mean UPDATE?" })
+        } else if ln.starts_with("frmo ") || ln.starts_with("fom ") {
+            issues.push(SqlSyntaxIssue { line: l_ix + 1, col: 1, message: "Possible typo: did you mean FROM?" })
+        } else if ln.starts_with("wher ") || ln.starts_with("wehre ") {
+            issues.push(SqlSyntaxIssue { line: l_ix + 1, col: 1, message: "Possible typo: did you mean WHERE?" })
+        }
+        if ln.contains(", from ") || ln.ends_with(", from") || ln.contains(", where ") {
+            issues.push(SqlSyntaxIssue { line: l_ix + 1, col: 1, message: "Dangling comma before SQL clause" })
+        }
+    }
+    issues
 }
 
-test "format_sql_multiline breaks clauses onto separate lines" {
-    let flat = "SELECT * FROM public.documents WHERE id = 1 ORDER BY id LIMIT 10;"
+pub fn caret_line_and_col(sql: str, caret: u64) -> (u64, u64) {
+    let bytes = std.bytes.of_str(sql)
+    let lim = if caret < bytes.len() { caret } else { bytes.len() }
+    let line: u64 = 0
+    let col: u64 = 0
+    for i in 0..lim {
+        if bytes[i] == 10u8 {
+            line += 1
+            col = 0
+        } else {
+            col += 1
+        }
+    }
+    (line, col)
+}
+
+pub fn line_indent_for_newline(sql: str, caret: u64) -> str {
+    let lines = split_sql_lines(sql)
+    let (ln_ix, _) = caret_line_and_col(sql, caret)
+    if ln_ix >= lines.len() {
+        return ""
+    }
+    let cur = lines[ln_ix]
+    let b = std.bytes.of_str(cur)
+    let spaces: u64 = 0
+    while spaces < b.len() && b[spaces] == 32u8 {
+        spaces += 1
+    }
+    let out = ""
+    for _i in 0..spaces {
+        out.push(" ")
+    }
+    let t = std.text.ascii_lower_str(cur.trim())
+    if t.ends_with("(") || t.ends_with("select") || t.ends_with("where") || t.ends_with("from") {
+        out.push("  ")
+    }
+    out
+}
+
+pub fn move_caret_vert(sql: str, caret: u64, delta: i64) -> u64 {
+    let lines = split_sql_lines(sql)
+    if lines.is_empty() {
+        return 0
+    }
+    let (cur_l, cur_c) = caret_line_and_col(sql, caret)
+    let target_l: u64 = if delta < 0 {
+        if cur_l > 0 { cur_l - 1 } else { 0 }
+    } else {
+        if cur_l + 1 < lines.len() { cur_l + 1 } else { cur_l }
+    }
+    let offset: u64 = 0
+    for i in 0..target_l {
+        offset += lines[i].len() + 1
+    }
+    let line_len = lines[target_l].len()
+    let clamped_c = if cur_c < line_len { cur_c } else { line_len }
+    offset + clamped_c
+}
+
+test "check_sql_syntax catches unclosed quotes, parens, and typos" {
+    assert check_sql_syntax("SELECT id, name FROM public.documents WHERE id = 1;").is_empty()
+    let q_err = check_sql_syntax("SELECT 'hello FROM docs;")
+    assert !q_err.is_empty()
+    assert q_err[0].message.contains("Unclosed string")
+    let p_err = check_sql_syntax("SELECT count(id FROM docs;")
+    assert !p_err.is_empty()
+    assert p_err[0].message.contains("Unclosed '('")
+    let t_err = check_sql_syntax("SLECT * FROM docs;")
+    assert !t_err.is_empty()
+    assert t_err[0].message.contains("SELECT")
+}
+
+test "format_sql_multiline indents clauses cleanly" {
+    let flat = "SELECT * FROM public.documents LEFT JOIN public.chunks ON id = doc_id WHERE id = 1 LIMIT 10;"
     let fmt = format_sql_multiline(flat)
     assert fmt.contains("\nFROM public.documents")
+    assert fmt.contains("\n  LEFT JOIN public.chunks")
     assert fmt.contains("\nWHERE id = 1")
-    assert fmt.contains("\nORDER BY id")
     assert fmt.contains("\nLIMIT 10;")
 }
