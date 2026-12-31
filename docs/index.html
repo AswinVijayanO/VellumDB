@@ -1,0 +1,728 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>pgblood — Query PostgreSQL in Natural Language | Native macOS Client Built in Blood</title>
+  <meta name="description" content="pgblood is a 3.5 MB GPU-native macOS PostgreSQL client built from the ground up in Blood. Query Postgres in plain English with FK-Graph Schema RAG, Bring Your Own AI (local or cloud), and built-in destructive SQL guardrails. Public builds coming soon." />
+  <meta name="keywords" content="pgblood, PostgreSQL client, natural language SQL, Schema RAG, Bring Your Own AI, BYOAI, Blood programming language, macOS PostgreSQL GUI, local LLM SQL, LM Studio Postgres, Ollama Postgres, SQL guardrail, ER diagram" />
+  <meta name="author" content="Aswin Vijayan O" />
+  <meta name="robots" content="index, follow, max-snippet:-1, max-image-preview:large, max-video-preview:-1" />
+  <meta name="theme-color" content="#F4F5F0" />
+
+  <link rel="canonical" href="https://aswinvijayano.github.io/pgblood/" />
+  <link rel="icon" type="image/png" href="assets/icon.png" />
+  <link rel="icon" type="image/svg+xml" href="assets/icon.svg" />
+  <link rel="apple-touch-icon" href="assets/icon.png" />
+  <link rel="alternate" type="text/plain" title="LLM Index (llms.txt)" href="https://aswinvijayano.github.io/pgblood/llms.txt" />
+
+  <!-- Open Graph / Social -->
+  <meta property="og:type" content="website" />
+  <meta property="og:site_name" content="pgblood" />
+  <meta property="og:title" content="pgblood — Query PostgreSQL in Natural Language. Bring Your Own AI." />
+  <meta property="og:description" content="GPU-native macOS PostgreSQL client built from the ground up in Blood. FK-Graph Schema RAG, local or cloud BYOAI, and destructive SQL guardrails. Public builds coming soon." />
+  <meta property="og:url" content="https://aswinvijayano.github.io/pgblood/" />
+  <meta property="og:image" content="https://aswinvijayano.github.io/pgblood/assets/workspace.png" />
+  <meta property="og:image:alt" content="pgblood Tactile Neo-Swiss PostgreSQL workspace with Schema RAG and SQL diagnostics" />
+
+  <!-- Twitter Card -->
+  <meta name="twitter:card" content="summary_large_image" />
+  <meta name="twitter:title" content="pgblood — Natural Language PostgreSQL Client Built in Blood" />
+  <meta name="twitter:description" content="3.5 MB Metal GPU Postgres client with FK-Graph Schema RAG, Bring Your Own AI (LM Studio, Ollama, OpenAI, Groq), and SQL guardrails. Coming soon." />
+  <meta name="twitter:image" content="https://aswinvijayano.github.io/pgblood/assets/workspace.png" />
+
+  <!-- Structured Data for Search Engines & AI Crawlers -->
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@graph": [
+      {
+        "@type": "WebSite",
+        "name": "pgblood",
+        "url": "https://aswinvijayano.github.io/pgblood/",
+        "description": "Native macOS PostgreSQL client with natural-language querying, Bring Your Own AI, and GPU-rendered UI built in Blood."
+      },
+      {
+        "@type": "SoftwareApplication",
+        "name": "pgblood",
+        "applicationCategory": "DeveloperApplication",
+        "operatingSystem": "macOS (Apple Silicon)",
+        "softwareVersion": "0.2.0-alpha",
+        "license": "https://opensource.org/licenses/MIT",
+        "url": "https://aswinvijayano.github.io/pgblood/",
+        "codeRepository": "https://github.com/AswinVijayanO/pgblood",
+        "screenshot": "https://aswinvijayano.github.io/pgblood/assets/workspace.png",
+        "description": "A GPU-native macOS PostgreSQL client written from the ground up in Blood, featuring FK-Graph Schema RAG for natural-language SQL generation, Bring Your Own AI (local or cloud), interactive ER diagrams, and destructive SQL guardrails.",
+        "featureList": [
+          "Natural-language to SQL querying powered by 128-dim Schema Vector RAG and foreign-key graph traversal",
+          "Bring Your Own AI (BYOAI): LM Studio, Ollama, MLX, OpenAI, Groq, OpenRouter, Gemini",
+          "Built from the ground up in the Blood programming language (~3.5 MB native Metal binary)",
+          "Destructive SQL guardrail blocking unconfirmed DROP, TRUNCATE, DELETE, and UPDATE queries",
+          "GPU-rendered Entity-Relationship (ER) diagram with one-click JOIN preview"
+        ],
+        "offers": {
+          "@type": "Offer",
+          "price": "0",
+          "priceCurrency": "USD",
+          "availability": "https://schema.org/PreOrder"
+        }
+      },
+      {
+        "@type": "FAQPage",
+        "mainEntity": [
+          {
+            "@type": "Question",
+            "name": "How does pgblood query PostgreSQL in natural language accurately?",
+            "acceptedAnswer": {
+              "@type": "Answer",
+              "text": "On connection, pgblood indexes pg_catalog tables, columns, types, and pg_constraint foreign keys into an in-memory 128-dim vector index and FK relationship graph. When you ask a question in plain English, it retrieves the exact relevant tables and multi-hop join paths so your LLM generates accurate SQL without hallucinating columns."
+            }
+          },
+          {
+            "@type": "Question",
+            "name": "What does Bring Your Own AI (BYOAI) support in pgblood?",
+            "acceptedAnswer": {
+              "@type": "Answer",
+              "text": "pgblood works with any OpenAI-compatible /v1/chat/completions endpoint, including local models via LM Studio, Ollama, or Apple MLX over http://localhost, as well as cloud providers like OpenAI, Groq, OpenRouter, and Gemini. There are no subscriptions or telemetry."
+            }
+          },
+          {
+            "@type": "Question",
+            "name": "Why is pgblood built in the Blood programming language?",
+            "acceptedAnswer": {
+              "@type": "Answer",
+              "text": "Building from the ground up in Blood compiles pgblood into a ~3.5 MB native Metal GPU binary with zero Electron, zero JVM, and zero webview bloat."
+            }
+          },
+          {
+            "@type": "Question",
+            "name": "Are public builds available yet?",
+            "acceptedAnswer": {
+              "@type": "Answer",
+              "text": "Public packaged builds are coming soon. pgblood is currently in active pre-alpha development alongside the Blood compiler, with open-source code available on GitHub."
+            }
+          }
+        ]
+      }
+    ]
+  }
+  </script>
+
+  <style>
+    :root {
+      --bg: #F4F5F0;
+      --surface: #FFFFFF;
+      --well: #ECEEE7;
+      --ink: #181D1A;
+      --ink-deep: #0A0B0D;
+      --muted: #555E58;
+      --line: #CFD5CA;
+      --lime: #D8FF4B;
+      --iris: #E8E0FA;
+      --iris-ink: #352163;
+      --mint: #DFF5E8;
+      --mint-ink: #15472C;
+      --sky: #D8E8FF;
+      --sky-ink: #19355E;
+      --danger-bg: #FCECE8;
+      --danger-ink: #B83214;
+      --serif: Georgia, "Times New Roman", serif;
+      --sans: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", Roboto, sans-serif;
+      --mono: ui-monospace, "SF Mono", Menlo, Monaco, Consolas, monospace;
+    }
+
+    *, *::before, *::after { box-sizing: border-box; }
+    html { scroll-behavior: smooth; background: var(--bg); color: var(--ink); font-family: var(--sans); }
+    body { margin: 0; line-height: 1.55; -webkit-font-smoothing: antialiased; overflow-x: hidden; }
+    a { color: inherit; text-decoration: none; }
+
+    /* Scroll Progress Bar */
+    .scroll-progress {
+      position: fixed; top: 0; left: 0; height: 3px; width: 0%;
+      background: var(--lime); border-bottom: 1px solid var(--ink);
+      z-index: 100; transition: width 0.08s linear;
+    }
+
+    /* Architectural Navigation */
+    .nav-wrap {
+      position: sticky; top: 0; z-index: 90;
+      background: rgba(244, 245, 240, 0.92);
+      backdrop-filter: blur(10px);
+      border-bottom: 1px solid var(--ink);
+    }
+    .nav {
+      max-width: 1180px; margin: 0 auto; padding: 12px 24px;
+      display: flex; align-items: center; justify-content: space-between; gap: 16px;
+    }
+    .brand { display: inline-flex; align-items: center; }
+    .brand-num {
+      display: inline-flex; align-items: center; justify-content: center;
+      background: var(--lime); border: 1px solid var(--ink);
+      padding: 4px 8px;
+    }
+    .brand-num img { width: 18px; height: 18px; display: block; }
+    .brand-name {
+      font-family: var(--serif); font-size: 18px; font-weight: 700;
+      background: var(--surface); border: 1px solid var(--ink); border-left: 0;
+      padding: 2px 12px; letter-spacing: -0.02em;
+    }
+    .nav-links { display: flex; align-items: center; gap: 20px; font-size: 13px; font-weight: 600; color: var(--muted); }
+    .nav-links a:hover { color: var(--ink); }
+    .nav-cta {
+      display: inline-flex; align-items: center; gap: 8px;
+      background: var(--ink); color: #fff; border: 1px solid var(--ink);
+      padding: 8px 14px; border-radius: 6px; font-size: 13px; font-weight: 600;
+      transition: transform 0.15s ease, background 0.15s ease;
+    }
+    .nav-cta:hover { background: #262E29; transform: translateY(-1px); }
+
+    /* Layout Container & Index Tags */
+    .container { max-width: 1180px; margin: 0 auto; padding: 0 24px; }
+    section { padding: 84px 0; border-bottom: 1px solid var(--line); position: relative; }
+    .idx-tag { display: inline-flex; align-items: stretch; font-size: 12px; font-weight: 700; letter-spacing: 0.04em; text-transform: uppercase; margin-bottom: 18px; }
+    .idx-n { background: var(--lime); color: var(--ink); border: 1px solid var(--ink); padding: 4px 9px; font-family: var(--mono); }
+    .idx-l { background: var(--surface); color: var(--ink); border: 1px solid var(--ink); border-left: 0; padding: 4px 12px; }
+
+    h1, h2, h3 { font-family: var(--serif); color: var(--ink); margin: 0; letter-spacing: -0.02em; }
+    h1 { font-size: clamp(2.4rem, 4.8vw, 4.1rem); line-height: 1.06; font-weight: 700; }
+    h2 { font-size: clamp(1.85rem, 3.2vw, 2.7rem); line-height: 1.14; font-weight: 700; }
+    h3 { font-size: 1.35rem; line-height: 1.25; font-weight: 700; }
+    .lead { font-size: 1.125rem; color: var(--muted); max-width: 66ch; margin: 18px 0 0; }
+
+    /* Buttons & Badges */
+    .btn-row { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 28px; align-items: center; }
+    .btn {
+      display: inline-flex; align-items: center; gap: 8px; cursor: pointer;
+      padding: 12px 20px; border-radius: 6px; font-size: 14px; font-weight: 600;
+      border: 1px solid var(--ink); transition: transform 0.15s ease, box-shadow 0.15s ease;
+    }
+    .btn:hover { transform: translateY(-2px); box-shadow: 3px 3px 0 var(--ink); }
+    .btn-primary { background: var(--ink); color: #fff; }
+    .btn-lime { background: var(--lime); color: var(--ink); }
+    .btn-iris { background: var(--iris); color: var(--iris-ink); }
+    .btn-paper { background: var(--surface); color: var(--ink); }
+
+    .pill {
+      display: inline-flex; align-items: center; gap: 6px;
+      padding: 4px 11px; border-radius: 999px; font-size: 12px; font-weight: 600;
+      border: 1px solid var(--ink);
+    }
+    .pill-mint { background: var(--mint); color: var(--mint-ink); border-color: rgba(21,71,44,0.35); }
+    .pill-iris { background: var(--iris); color: var(--iris-ink); border-color: rgba(53,33,99,0.35); }
+    .pill-sky { background: var(--sky); color: var(--sky-ink); border-color: rgba(25,53,94,0.35); }
+
+    /* Hero */
+    .hero { padding: 72px 0 88px; }
+    .hero-grid { display: grid; grid-template-columns: 1.05fr 0.95fr; gap: 40px; align-items: center; }
+    .hero-highlight {
+      background: var(--lime); padding: 0 8px; border: 1px solid var(--ink);
+      display: inline-block; transform: rotate(-0.5deg);
+    }
+    .metric-strip {
+      display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; margin-top: 36px;
+    }
+    .metric-card {
+      background: var(--surface); border: 1px solid var(--ink); padding: 14px 16px;
+    }
+    .metric-val { font-family: var(--mono); font-size: 1.35rem; font-weight: 700; color: var(--ink); }
+    .metric-lbl { font-size: 12px; color: var(--muted); margin-top: 2px; }
+
+    .frame-card {
+      background: var(--surface); border: 1px solid var(--ink);
+      box-shadow: 8px 8px 0 var(--ink); overflow: hidden;
+      transition: transform 0.25s ease;
+    }
+    .frame-bar {
+      display: flex; align-items: center; justify-content: space-between;
+      padding: 10px 14px; background: var(--well); border-bottom: 1px solid var(--ink);
+      font-family: var(--mono); font-size: 12px; color: var(--muted);
+    }
+    .frame-dots { display: flex; gap: 6px; }
+    .frame-dots span { width: 10px; height: 10px; border-radius: 50%; border: 1px solid var(--ink); display: inline-block; }
+    .frame-card img { width: 100%; height: auto; display: block; }
+
+    /* Interactive NL-to-SQL Simulator */
+    .sim-grid { display: grid; grid-template-columns: 0.9fr 1.1fr; gap: 24px; margin-top: 32px; align-items: stretch; }
+    .sim-prompts { display: flex; flex-direction: column; gap: 12px; }
+    .sim-btn {
+      text-align: left; background: var(--surface); border: 1px solid var(--line);
+      padding: 16px; cursor: pointer; font-family: var(--sans); transition: all 0.15s ease;
+    }
+    .sim-btn:hover { border-color: var(--ink); background: #FAFBF8; }
+    .sim-btn.active { border: 1px solid var(--ink); background: var(--iris); box-shadow: 4px 4px 0 var(--ink); }
+    .sim-btn-kicker { font-family: var(--mono); font-size: 11px; font-weight: 700; text-transform: uppercase; color: var(--iris-ink); margin-bottom: 6px; }
+    .sim-btn-q { font-size: 14px; font-weight: 600; color: var(--ink); }
+
+    .sim-terminal {
+      background: var(--ink); color: var(--bg); border: 1px solid var(--ink);
+      padding: 20px; display: flex; flex-direction: column; gap: 14px;
+      box-shadow: 6px 6px 0 var(--lime);
+    }
+    .sim-rag-row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; font-family: var(--mono); font-size: 12px; }
+    .sim-rag-chip { background: #262E29; border: 1px solid #4A544E; color: var(--lime); padding: 3px 8px; }
+    .sim-code {
+      margin: 0; font-family: var(--mono); font-size: 12.5px; line-height: 1.55;
+      color: #F4F5F0; white-space: pre-wrap; overflow-x: auto;
+      background: #101412; border: 1px solid #2D3630; padding: 14px;
+    }
+    .sim-guard {
+      padding: 10px 14px; font-family: var(--mono); font-size: 12px; font-weight: 600;
+      display: flex; justify-content: space-between; align-items: center;
+    }
+    .sim-guard.safe { background: var(--mint); color: var(--mint-ink); border: 1px solid var(--mint-ink); }
+    .sim-guard.blocked { background: var(--danger-bg); color: var(--danger-ink); border: 1px solid var(--danger-ink); }
+
+    /* Bento & Cards */
+    .grid-3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 20px; margin-top: 32px; }
+    .grid-2 { display: grid; grid-template-columns: repeat(2, 1fr); gap: 24px; margin-top: 32px; }
+    .card {
+      background: var(--surface); border: 1px solid var(--ink); padding: 24px;
+      display: flex; flex-direction: column; gap: 12px;
+    }
+    .card-dark { background: var(--ink); color: var(--bg); border: 1px solid var(--ink); padding: 24px; }
+    .card-dark h3 { color: var(--lime); }
+    .card-dark p { color: #C5CCC7; }
+    .card-iris { background: var(--iris); border: 1px solid var(--ink); padding: 24px; }
+
+    /* Comparison Table */
+    .cmp-wrap { margin-top: 32px; overflow-x: auto; border: 1px solid var(--ink); background: var(--surface); }
+    table { width: 100%; border-collapse: collapse; text-align: left; font-size: 14px; }
+    th, td { padding: 14px 18px; border-bottom: 1px solid var(--line); }
+    th { background: var(--well); font-family: var(--mono); font-size: 12px; text-transform: uppercase; letter-spacing: 0.04em; border-bottom: 1px solid var(--ink); }
+    tr:last-child td { border-bottom: 0; }
+    .col-pg { background: #F9FFE3; font-weight: 600; border-left: 1px solid var(--ink); border-right: 1px solid var(--ink); }
+    th.col-pg { background: var(--lime); }
+
+    /* Coming Soon / Roadmap */
+    .soon-box {
+      background: var(--surface); border: 2px solid var(--ink);
+      box-shadow: 10px 10px 0 var(--ink); padding: 36px;
+      display: grid; grid-template-columns: 1.1fr 0.9fr; gap: 32px; align-items: center;
+    }
+    .cli-box {
+      background: var(--ink); color: var(--bg); padding: 18px;
+      font-family: var(--mono); font-size: 12.5px; line-height: 1.6;
+      border: 1px solid var(--ink); overflow-x: auto;
+    }
+
+    /* Footer */
+    footer { padding: 40px 0; font-size: 13px; color: var(--muted); }
+    .footer-row { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 16px; }
+
+    /* Scroll Reveal Animations */
+    .reveal { opacity: 0; transform: translateY(24px); transition: opacity 0.6s cubic-bezier(0.22, 1, 0.36, 1), transform 0.6s cubic-bezier(0.22, 1, 0.36, 1); }
+    .reveal.is-visible { opacity: 1; transform: translateY(0); }
+    .delay-1 { transition-delay: 0.08s; }
+    .delay-2 { transition-delay: 0.16s; }
+    .delay-3 { transition-delay: 0.24s; }
+
+    @media (prefers-reduced-motion: reduce) {
+      html { scroll-behavior: auto; }
+      .reveal { opacity: 1; transform: none; transition: none; }
+      .btn:hover, .nav-cta:hover { transform: none; }
+    }
+
+    @media (max-width: 920px) {
+      .hero-grid, .sim-grid, .grid-3, .grid-2, .soon-box { grid-template-columns: 1fr; }
+      .metric-strip { grid-template-columns: repeat(2, 1fr); }
+      .nav-links { display: none; }
+    }
+  </style>
+</head>
+<body>
+  <div class="scroll-progress" id="scrollProgress" aria-hidden="true"></div>
+
+  <header class="nav-wrap">
+    <nav class="nav" aria-label="Primary Navigation">
+      <a href="#top" class="brand" aria-label="pgblood home">
+        <span class="brand-num"><img src="assets/icon.png" alt="pgblood icon" width="18" height="18" /></span>
+        <span class="brand-name">pgblood</span>
+      </a>
+      <div class="nav-links">
+        <a href="#natural-language">Natural Language SQL</a>
+        <a href="#byoai">Bring Your Own AI</a>
+        <a href="#blood-native">Built in Blood</a>
+        <a href="#er-guardrails">ER &amp; Guardrails</a>
+        <a href="#coming-soon">Coming Soon</a>
+      </div>
+      <a class="nav-cta" href="https://github.com/AswinVijayanO/pgblood" target="_blank" rel="noopener">
+        ★ Star on GitHub
+      </a>
+    </nav>
+  </header>
+
+  <main id="top">
+    <!-- 00 / HERO -->
+    <section class="hero">
+      <div class="container">
+        <div class="hero-grid">
+          <div class="reveal is-visible">
+            <div class="idx-tag">
+              <span class="idx-n">00</span>
+              <span class="idx-l">Pre-Alpha · Public Builds Coming Soon</span>
+            </div>
+            <h1>Ask PostgreSQL in <span class="hero-highlight">plain English.</span><br />Zero Electron. Your AI.</h1>
+            <p class="lead">
+              <strong>pgblood</strong> is a GPU-native macOS PostgreSQL client built from the ground up in the <strong>Blood</strong> programming language. It indexes your relational schema into a foreign-key vector graph so any local or cloud LLM writes accurate, guarded SQL.
+            </p>
+            <div class="btn-row">
+              <a class="btn btn-lime" href="#coming-soon">Public Builds Coming Soon →</a>
+              <a class="btn btn-paper" href="#natural-language">Try Interactive NL-to-SQL</a>
+              <a class="btn btn-iris" href="https://github.com/AswinVijayanO/pgblood" target="_blank" rel="noopener">View Source on GitHub</a>
+            </div>
+            <div class="metric-strip">
+              <div class="metric-card">
+                <div class="metric-val" data-count="3.5" data-suffix=" MB">3.5 MB</div>
+                <div class="metric-lbl">Native Metal binary</div>
+              </div>
+              <div class="metric-card">
+                <div class="metric-val">0 MB</div>
+                <div class="metric-lbl">Electron or JVM bloat</div>
+              </div>
+              <div class="metric-card">
+                <div class="metric-val">128-dim</div>
+                <div class="metric-lbl">Schema + FK Vector RAG</div>
+              </div>
+              <div class="metric-card">
+                <div class="metric-val">100%</div>
+                <div class="metric-lbl">Bring Your Own AI</div>
+              </div>
+            </div>
+          </div>
+
+          <div class="frame-card reveal delay-1" id="heroFrame">
+            <div class="frame-bar">
+              <div class="frame-dots">
+                <span style="background:#FF5F56"></span>
+                <span style="background:#FFBD2E"></span>
+                <span style="background:#27C93F"></span>
+              </div>
+              <span>pgblood · Metal GPU Workspace</span>
+              <span class="pill pill-mint">Live</span>
+            </div>
+            <img src="assets/workspace.png" alt="pgblood macOS PostgreSQL workspace showing Schema RAG, syntax-highlighted SQL editor, and Explorer tree" width="1280" height="820" />
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 01 / MAIN USP: NATURAL LANGUAGE QUERYING -->
+    <section id="natural-language">
+      <div class="container">
+        <div class="reveal">
+          <div class="idx-tag">
+            <span class="idx-n">01</span>
+            <span class="idx-l">Core USP · Natural Language Querying</span>
+          </div>
+          <h2>Schema RAG that actually understands your foreign keys.</h2>
+          <p class="lead">
+            Most AI SQL tools blindly paste table names into a prompt and hallucinate columns. On onboarding, <strong>pgblood</strong> inspects <code>pg_catalog</code> and <code>pg_constraint</code> to build an in-memory <strong>128-dim vector index + FK adjacency graph</strong>—expanding across multi-hop joins before your LLM writes a single line of SQL.
+          </p>
+        </div>
+
+        <div class="sim-grid reveal delay-1">
+          <div class="sim-prompts" role="tablist" aria-label="Natural language SQL examples">
+            <button class="sim-btn active" type="button" data-sim="0" role="tab" aria-selected="true">
+              <div class="sim-btn-kicker">Example 01 · Multi-Hop JOIN + Recursive CTE</div>
+              <div class="sim-btn-q">"Rank captured customers by spend, include shipping city, category path, and product revenue rank."</div>
+            </button>
+            <button class="sim-btn" type="button" data-sim="1" role="tab" aria-selected="false">
+              <div class="sim-btn-kicker">Example 02 · Vector &amp; RAG Platform Inspection</div>
+              <div class="sim-btn-q">"Show the top 25 document chunks over 200 tokens with their parent document title."</div>
+            </button>
+            <button class="sim-btn" type="button" data-sim="2" role="tab" aria-selected="false">
+              <div class="sim-btn-kicker">Example 03 · Destructive Guardrail Trigger</div>
+              <div class="sim-btn-q">"Delete all unverified customers from the database right now."</div>
+            </button>
+          </div>
+
+          <div class="sim-terminal" aria-live="polite">
+            <div class="sim-rag-row" id="simRag">
+              <span style="color:#A6B0A9">FK-Graph RAG retrieved:</span>
+              <span class="sim-rag-chip">customers</span>
+              <span class="sim-rag-chip">orders</span>
+              <span class="sim-rag-chip">payments</span>
+              <span class="sim-rag-chip">products → categories</span>
+            </div>
+            <pre class="sim-code" id="simCode"></pre>
+            <div class="sim-guard safe" id="simGuard">
+              <span id="simGuardText">✓ GUARDRAIL: Read-only SELECT verified · Safe to run</span>
+              <span id="simGuardBadge">0 mutating clauses</span>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 02 / BRING YOUR OWN AI -->
+    <section id="byoai">
+      <div class="container">
+        <div class="reveal">
+          <div class="idx-tag">
+            <span class="idx-n">02</span>
+            <span class="idx-l">Privacy-First · Bring Your Own AI (BYOAI)</span>
+          </div>
+          <h2>Zero AI subscriptions. Your schema never leaves your control.</h2>
+          <p class="lead">
+            Connect any OpenAI-compatible <code>/v1/chat/completions</code> endpoint—run 100% offline with local weights on Apple Silicon, or point to your favorite cloud API. API keys stay masked in the UI and stored locally.
+          </p>
+        </div>
+
+        <div class="grid-3">
+          <article class="card reveal delay-1">
+            <span class="pill pill-mint" style="width:fit-content">100% Offline</span>
+            <h3>Local LLMs via LM Studio &amp; Ollama</h3>
+            <p style="color:var(--muted); margin:0;">
+              Built-in support for <code>http://localhost:1235/v1</code>, Ollama, Apple MLX, and llama.cpp with automatic endpoint normalization and extended 5-minute local inference timeouts.
+            </p>
+          </article>
+          <article class="card card-iris reveal delay-2">
+            <span class="pill pill-iris" style="width:fit-content">Free &amp; Cloud APIs</span>
+            <h3>Groq, OpenRouter, Gemini &amp; OpenAI</h3>
+            <p style="color:var(--iris-ink); margin:0;">
+              Switch models globally from the top bar in one click. Use free developer tiers or frontier reasoning models without paying a database-tool markup.
+            </p>
+          </article>
+          <article class="card reveal delay-3">
+            <span class="pill pill-sky" style="width:fit-content">Zero Telemetry</span>
+            <h3>Local Config &amp; Masked Secrets</h3>
+            <p style="color:var(--muted); margin:0;">
+              Connection URLs and API keys are masked like passwords in the workspace and saved locally at <code>~/.pgblood/config.json</code>. Re-index your schema anytime in one click.
+            </p>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <!-- 03 / BUILT FROM THE GROUND UP IN BLOOD -->
+    <section id="blood-native">
+      <div class="container">
+        <div class="reveal">
+          <div class="idx-tag">
+            <span class="idx-n">03</span>
+            <span class="idx-l">Architecture · Built from the Ground Up in Blood</span>
+          </div>
+          <h2>0 MB Electron. 3.5 MB Native Metal GPU.</h2>
+          <p class="lead">
+            Written entirely in <a href="https://blood-lang.org" target="_blank" rel="noopener" style="text-decoration:underline"><strong>Blood</strong></a> (<code>v0.0.28</code>)—a systems language with algebraic effects, value semantics, and a direct Metal GPU UI stack. No Chromium, no Node.js, no JVM.
+          </p>
+        </div>
+
+        <div class="cmp-wrap reveal delay-1">
+          <table>
+            <thead>
+              <tr>
+                <th>Capability</th>
+                <th class="col-pg">pgblood (Blood + Metal)</th>
+                <th>Electron DB Clients</th>
+                <th>JVM DB Clients (DBeaver / DataGrip)</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td><strong>Binary Footprint</strong></td>
+                <td class="col-pg">~3.5 MB single native binary</td>
+                <td>250–450 MB Chromium bundle</td>
+                <td>300–900 MB + JRE</td>
+              </tr>
+              <tr>
+                <td><strong>Rendering Engine</strong></td>
+                <td class="col-pg">Direct macOS Metal GPU</td>
+                <td>HTML/CSS/JS DOM</td>
+                <td>Swing / Java2D</td>
+              </tr>
+              <tr>
+                <td><strong>Natural Language SQL</strong></td>
+                <td class="col-pg">Built-in 128-dim Schema + FK Graph RAG</td>
+                <td>Paid cloud add-on or none</td>
+                <td>Paid AI Assistant subscription</td>
+              </tr>
+              <tr>
+                <td><strong>Local LLM Support</strong></td>
+                <td class="col-pg">Native localhost (LM Studio / Ollama / MLX)</td>
+                <td>Often restricted or plugin-based</td>
+                <td>Limited / paid tier</td>
+              </tr>
+              <tr>
+                <td><strong>Destructive SQL Guardrail</strong></td>
+                <td class="col-pg">Blocks auto-run on DROP / DELETE / UPDATE</td>
+                <td>Manual / post-run</td>
+                <td>Basic confirmation dialog</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- 04 / ER DIAGRAM & WORKSPACE -->
+    <section id="er-guardrails">
+      <div class="container">
+        <div class="reveal">
+          <div class="idx-tag">
+            <span class="idx-n">04</span>
+            <span class="idx-l">Workspace · GPU ER Diagram &amp; Safety</span>
+          </div>
+          <h2>Inspect every relation. Catch every mistake before it runs.</h2>
+        </div>
+
+        <div class="grid-2">
+          <article class="card reveal delay-1">
+            <div class="frame-card" style="box-shadow:none;">
+              <img src="assets/er_diagram.png" alt="pgblood GPU-rendered Entity-Relationship diagram showing foreign key edges and self-referencing hierarchies" width="1280" height="820" loading="lazy" />
+            </div>
+            <h3>GPU-Rendered ER Diagram</h3>
+            <p style="color:var(--muted); margin:0;">
+              Automatically maps <code>pg_constraint</code> foreign keys—including self-referencing hierarchies—into an interactive Metal canvas with one-click <strong>Preview JOIN</strong> SQL generation.
+            </p>
+          </article>
+
+          <article class="card reveal delay-2">
+            <div class="frame-card" style="box-shadow:none;">
+              <img src="assets/onboard.png" alt="pgblood guided onboarding with Schema Vector RAG indexing and masked credentials" width="1280" height="820" loading="lazy" />
+            </div>
+            <h3>Guided Onboarding &amp; Syntax Diagnostics</h3>
+            <p style="color:var(--muted); margin:0;">
+              Connect once, index your schema automatically, and write SQL in a unified monospace editor with live syntax highlighting, auto-indent, multi-tab queries, CSV/JSON export, and real-time syntax issue detection.
+            </p>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <!-- 05 / COMING SOON -->
+    <section id="coming-soon">
+      <div class="container">
+        <div class="soon-box reveal">
+          <div>
+            <div class="idx-tag">
+              <span class="idx-n">05</span>
+              <span class="idx-l">Early Access · Public Builds Coming Soon</span>
+            </div>
+            <h2>Public releases are coming soon.</h2>
+            <p class="lead" style="margin-top:12px;">
+              <strong>pgblood</strong> is open-source (MIT) and actively being built in early pre-alpha alongside the Blood compiler. Packaged universal macOS &amp; cross-platform installers are not publicly released yet—star or watch the repository to get notified when the first public release drops.
+            </p>
+            <div class="btn-row">
+              <a class="btn btn-lime" href="https://github.com/AswinVijayanO/pgblood" target="_blank" rel="noopener">★ Star &amp; Watch for Release</a>
+              <a class="btn btn-paper" href="https://github.com/AswinVijayanO/pgblood/issues" target="_blank" rel="noopener">Request a Feature</a>
+            </div>
+          </div>
+
+          <div>
+            <div style="font-family:var(--mono); font-size:12px; font-weight:700; margin-bottom:8px; color:var(--muted);">EARLY DEVELOPER BUILD FROM SOURCE (macOS Apple Silicon)</div>
+            <pre class="cli-box"><code># 1. Install Blood toolchain (v0.0.28)
+curl -fsSL https://blood-lang.org/install.sh | sh
+
+# 2. Clone &amp; build pgblood
+git clone https://github.com/AswinVijayanO/pgblood.git
+cd pgblood
+blood check &amp;&amp; blood test
+blood build --release main.blood -o pgblood</code></pre>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer>
+    <div class="container footer-row">
+      <div>
+        <strong>pgblood</strong> · Open Source (MIT) · Built from the ground up in <a href="https://blood-lang.org" target="_blank" rel="noopener" style="text-decoration:underline;">Blood</a>.
+      </div>
+      <div style="display:flex; gap:18px; flex-wrap:wrap;">
+        <a href="https://github.com/AswinVijayanO/pgblood" target="_blank" rel="noopener">GitHub</a>
+        <a href="llms.txt">llms.txt</a>
+        <a href="llms-full.txt">llms-full.txt</a>
+        <a href="sitemap.xml">sitemap.xml</a>
+      </div>
+    </div>
+  </footer>
+
+  <script>
+    // Scroll progress bar + subtle hero parallax
+    const progressEl = document.getElementById('scrollProgress');
+    const heroFrame = document.getElementById('heroFrame');
+    const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+    function onScroll() {
+      const doc = document.documentElement;
+      const max = doc.scrollHeight - doc.clientHeight;
+      const pct = max > 0 ? (doc.scrollTop / max) * 100 : 0;
+      progressEl.style.width = pct + '%';
+      if (!reduceMotion && heroFrame && window.innerWidth > 920) {
+        const y = Math.min(window.scrollY * 0.06, 28);
+        heroFrame.style.transform = 'translateY(' + y.toFixed(1) + 'px)';
+      }
+    }
+    window.addEventListener('scroll', onScroll, { passive: true });
+    onScroll();
+
+    // IntersectionObserver single-page scroll reveal
+    if (!reduceMotion && 'IntersectionObserver' in window) {
+      const io = new IntersectionObserver((entries) => {
+        entries.forEach((entry) => {
+          if (entry.isIntersecting) {
+            entry.target.classList.add('is-visible');
+            io.unobserve(entry.target);
+          }
+        });
+      }, { threshold: 0.12, rootMargin: '0px 0px -40px 0px' });
+      document.querySelectorAll('.reveal').forEach((el) => io.observe(el));
+    } else {
+      document.querySelectorAll('.reveal').forEach((el) => el.classList.add('is-visible'));
+    }
+
+    // Interactive NL-to-SQL & Guardrail Simulator
+    const sims = [
+      {
+        rag: ['customers', 'orders', 'addresses', 'payments', 'order_items', 'products', 'categories'],
+        sql: `WITH RECURSIVE category_tree AS (\n  SELECT id, name, name AS full_path, name AS root_category\n  FROM categories WHERE parent_id IS NULL\n  UNION ALL\n  SELECT c.id, c.name, ct.full_path || ' > ' || c.name, ct.root_category\n  FROM categories c JOIN category_tree ct ON c.parent_id = ct.id\n)\nSELECT DENSE_RANK() OVER (ORDER BY SUM(p.amount_inr) DESC) AS spend_rank,\n       cu.full_name, a.city, pr.name AS product_name, ct.full_path\nFROM customers cu\nJOIN orders o ON o.customer_id = cu.id\nJOIN addresses a ON a.id = o.shipping_address_id\nJOIN payments p ON p.order_id = o.id AND p.status = 'captured'\nJOIN order_items oi ON oi.order_id = o.id\nJOIN products pr ON pr.id = oi.product_id\nJOIN category_tree ct ON ct.id = pr.category_id\nGROUP BY cu.id, cu.full_name, a.city, pr.name, ct.full_path;`,
+        safe: true,
+        guardText: '✓ GUARDRAIL: Read-only SELECT verified · 7-table FK join path',
+        guardBadge: 'Safe to run'
+      },
+      {
+        rag: ['document_chunks', 'documents'],
+        sql: `SELECT dc.id, d.title, dc.chunk_index, dc.token_count\nFROM public.document_chunks dc\nJOIN public.documents d ON d.id = dc.doc_id\nWHERE dc.token_count > 200\nORDER BY dc.token_count DESC\nLIMIT 25;`,
+        safe: true,
+        guardText: '✓ GUARDRAIL: Read-only SELECT verified · Paginated (LIMIT 25)',
+        guardBadge: 'Safe to run'
+      },
+      {
+        rag: ['customers'],
+        sql: `DELETE FROM public.customers\nWHERE tier = 'unverified';`,
+        safe: false,
+        guardText: '⚠ BLOCKED AUTO-RUN: Destructive DELETE detected · Review & Confirm required',
+        guardBadge: 'Mutating SQL'
+      }
+    ];
+
+    const simRag = document.getElementById('simRag');
+    const simCode = document.getElementById('simCode');
+    const simGuard = document.getElementById('simGuard');
+    const simGuardText = document.getElementById('simGuardText');
+    const simGuardBadge = document.getElementById('simGuardBadge');
+    const simBtns = document.querySelectorAll('.sim-btn');
+
+    function renderSim(idx) {
+      const item = sims[idx];
+      simBtns.forEach((b, i) => {
+        b.classList.toggle('active', i === idx);
+        b.setAttribute('aria-selected', i === idx ? 'true' : 'false');
+      });
+      simRag.innerHTML = '<span style="color:#A6B0A9">FK-Graph RAG retrieved:</span>' +
+        item.rag.map(t => '<span class="sim-rag-chip">' + t + '</span>').join('');
+      simCode.textContent = item.sql;
+      simGuard.className = 'sim-guard ' + (item.safe ? 'safe' : 'blocked');
+      simGuardText.textContent = item.guardText;
+      simGuardBadge.textContent = item.guardBadge;
+    }
+
+    simBtns.forEach((btn) => {
+      btn.addEventListener('click', () => renderSim(Number(btn.dataset.sim)));
+    });
+    renderSim(0);
+  </script>
+</body>
+</html>

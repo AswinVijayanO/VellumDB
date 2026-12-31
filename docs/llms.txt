@@ -1,0 +1,28 @@
+# pgblood
+
+> Native macOS PostgreSQL client with natural-language querying (Schema Vector + Foreign-Key RAG), Bring Your Own AI (local or cloud), and GPU-rendered UI — built from the ground up in the Blood programming language.
+
+- Website: https://aswinvijayano.github.io/pgblood/
+- GitHub Repository: https://github.com/AswinVijayanO/pgblood
+- Status: Early Pre-Alpha (Public builds coming soon; source available on GitHub)
+- Platform: macOS (Apple Silicon)
+- License: MIT
+
+## Core Value Propositions
+
+1. **Query PostgreSQL in Natural Language (Schema RAG)**
+   - Indexes `pg_catalog` tables, columns, data types, and `pg_constraint` foreign keys into a 128-dim L2-normalized vector index + FK relationship graph.
+   - Multi-hop FK graph traversal ensures LLMs generate accurate JOINs, recursive CTEs, and window functions without hallucinating columns.
+   - Built-in destructive SQL guardrail flags `DROP`, `TRUNCATE`, `DELETE`, `UPDATE`, and `ALTER` before execution and blocks auto-run on risky queries.
+
+2. **Bring Your Own AI (BYOAI)**
+   - Connects to any OpenAI-compatible `/v1/chat/completions` endpoint: LM Studio, Ollama, Apple MLX servers (`http://localhost`), Groq, OpenRouter, Gemini, or OpenAI.
+   - Zero vendor lock-in, zero subscription fees, zero schema telemetry.
+
+3. **Built from the Ground Up in Blood**
+   - Written in Blood (`v0.0.28`), compiling to a ~3.5 MB native Metal GPU binary with zero Electron, zero JVM, and zero webview overhead.
+
+## Documentation & Links
+
+- [Full Product & Architecture Reference](https://aswinvijayano.github.io/pgblood/llms-full.txt): Detailed feature breakdown, comparisons, FAQ, and build instructions.
+- [Source Code](https://github.com/AswinVijayanO/pgblood): MIT-licensed repository.
