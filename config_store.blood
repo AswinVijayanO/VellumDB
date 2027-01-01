@@ -1,5 +1,7 @@
 namespace pgblood
 
+const KEYCHAIN_SERVICE: str = "com.aswinvijayano.pgblood"
+
 @derive(std.Json)
 pub struct SavedConfig {
     pub onboarded: bool = false
@@ -14,6 +16,57 @@ pub fn config_file_path() -> Option<str> needs { std.sys.Env } {
     .Some("$home/.pgblood/config.json")
 }
 
+pub fn strip_db_url_password(url: str) -> str {
+    let scheme_ix = url.find("://") catch { std.NotFound { .. } => return url.clone() }
+    let auth_start = scheme_ix + 3
+    let rest = url[auth_start..url.len()]
+    let at_rel = rest.find("@") catch { std.NotFound { .. } => return url.clone() }
+    let user_info = rest[0..at_rel]
+    let colon_rel = user_info.find(":") catch { std.NotFound { .. } => return url.clone() }
+    let prefix = url[0..(auth_start + colon_rel)]
+    let suffix = rest[at_rel..rest.len()]
+    "$prefix$suffix"
+}
+
+fn run_quiet(program: str, move args: Vec<str>) needs { std.sys.Process } {
+    let cmd = std.sys.Command {
+        program: program.clone(),
+        args: move args,
+        cwd: "",
+        stdout: std.sys.Stream.Capture,
+        stderr: std.sys.Stream.Capture,
+        timeout_ns: 3_000_000_000,
+    }
+    let _out: Option<std.sys.Output> = try { std.sys.Process.run(cmd)? }
+}
+
+fn keychain_set(account: str, secret: str) needs { std.sys.Process } {
+    if secret.trim().is_empty() {
+        run_quiet("/usr/bin/security", ["delete-generic-password", "-a", account.clone(), "-s", KEYCHAIN_SERVICE.clone()])
+        return
+    }
+    run_quiet("/usr/bin/security", ["add-generic-password", "-U", "-a", account.clone(), "-s", KEYCHAIN_SERVICE.clone(), "-w", secret.clone()])
+}
+
+fn keychain_get(account: str) -> Option<str> needs { std.sys.Process } {
+    let cmd = std.sys.Command {
+        program: "/usr/bin/security",
+        args: ["find-generic-password", "-a", account.clone(), "-s", KEYCHAIN_SERVICE.clone(), "-w"],
+        cwd: "",
+        stdout: std.sys.Stream.Capture,
+        stderr: std.sys.Stream.Capture,
+        timeout_ns: 3_000_000_000,
+    }
+    let out_opt: Option<std.sys.Output> = try { std.sys.Process.run(cmd)? }
+    match move out_opt {
+        .Some(out) => {
+            let trimmed = out.stdout.trim()
+            if trimmed.is_empty() { Option.None } else { .Some(trimmed) }
+        }
+        .None => Option.None
+    }
+}
+
 pub fn encode_saved_config(cfg: SavedConfig) -> str {
     std.json.encode(cfg)
 }
@@ -22,7 +75,7 @@ pub fn decode_saved_config(raw: str) -> SavedConfig fails { std.json.Bad } {
     std.json.decode<SavedConfig>(raw)?
 }
 
-pub fn load_saved_config() -> Option<SavedConfig> needs { std.sys.Env, std.sys.Fs } {
+pub fn load_saved_config() -> Option<SavedConfig> needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
     let .Some(path) = config_file_path() else { return Option.None }
     let file_exists = std.sys.Fs.exists(path) catch {
         std.sys.IoError { .. } => false
@@ -37,19 +90,40 @@ pub fn load_saved_config() -> Option<SavedConfig> needs { std.sys.Env, std.sys.F
     let cfg = decode_saved_config(raw) catch {
         std.json.Bad { .. } => return Option.None
     }
+    if keychain_get("db_url") is .Some(kc_url) {
+        cfg.db_url = kc_url
+    }
+    if keychain_get("llm_api_key") is .Some(kc_key) {
+        cfg.llm_api_key = kc_key
+    }
     .Some(move cfg)
 }
 
-pub fn save_config(cfg: SavedConfig) needs { std.sys.Env, std.sys.Fs } fails { std.sys.IoError } {
+pub fn save_config(cfg: SavedConfig) needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { std.sys.IoError } {
     let .Some(home) = std.sys.Env.var("HOME") else { return }
     let dir = "$home/.pgblood"
     std.sys.Fs.make_dir_all(dir)?
+    run_quiet("/bin/chmod", ["700", dir.clone()])
+
+    keychain_set("db_url", cfg.db_url)
+    keychain_set("llm_api_key", cfg.llm_api_key)
+
+    let redacted = SavedConfig {
+        onboarded: cfg.onboarded,
+        db_url: strip_db_url_password(cfg.db_url),
+        llm_endpoint: cfg.llm_endpoint.clone(),
+        llm_model: cfg.llm_model.clone(),
+        llm_api_key: "",
+    }
     let path = "$dir/config.json"
-    let json_text = encode_saved_config(cfg)
-    std.sys.Fs.write(path, std.bytes.of_str(json_text))?
+    let json_text = encode_saved_config(redacted)
+    std.sys.Fs.write_atomic(path, std.bytes.of_str(json_text).view_of())?
+    run_quiet("/bin/chmod", ["600", path])
 }
 
-test "SavedConfig JSON round-trip preserves DB URL and LLM settings" {
+test "SavedConfig JSON round-trip and password redaction" {
+    assert strip_db_url_password("postgres://rag:secret@localhost:5432/testdb") == "postgres://rag@localhost:5432/testdb"
+    assert strip_db_url_password("postgres://rag@localhost:5432/testdb") == "postgres://rag@localhost:5432/testdb"
     let c = SavedConfig {
         onboarded: true,
         db_url: "postgres://rag:secret@localhost:5432/testdb",

@@ -44,6 +44,7 @@ pub enum Msg {
     ForceRunQuery
     AskAiSql
     AskAiAndRun
+    ToggleReadOnlySession
     PresetVersion
     PresetTables
     PresetActivity
@@ -66,6 +67,7 @@ pub enum PendingOp {
 
 pub struct AppState {
     pub onboarded: bool = false
+    pub read_only_session: bool = true
     pub url: str = "postgres://postgres:postgres@localhost:5432/postgres?sslmode=prefer"
     pub editing_url: bool = false
     pub explorer_filter: str = ""
@@ -160,7 +162,7 @@ fn sync_schema_and_rag(mut s: AppState, mut conn: pg.Conn) needs { std.sys.Net, 
     }
 }
 
-fn persist_state(mut s: AppState) needs { std.sys.Env, std.sys.Fs } {
+fn persist_state(mut s: AppState) needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
     save_config(SavedConfig {
         onboarded: s.onboarded,
         db_url: s.url.clone(),
@@ -174,7 +176,7 @@ fn persist_state(mut s: AppState) needs { std.sys.Env, std.sys.Fs } {
     }
 }
 
-fn do_connect(mut s: AppState, mut conn_slot: Option<pg.Conn>, finish_onboarding: bool) needs { std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, std.sys.Env, std.sys.Fs, crypto.Crypto, tls.Tls } {
+fn do_connect(mut s: AppState, mut conn_slot: Option<pg.Conn>, finish_onboarding: bool) needs { std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, std.sys.Env, std.sys.Fs, std.sys.Process, crypto.Crypto, tls.Tls } {
     disconnect(mut s, mut conn_slot)
     let conn_res = try { connect_url(s.url)? }
     match move conn_res {
@@ -243,7 +245,7 @@ fn do_run_query_mode(mut s: AppState, mut conn_slot: Option<pg.Conn>, read_only:
 }
 
 fn do_run_query(mut s: AppState, mut conn_slot: Option<pg.Conn>) needs { std.sys.Net, std.sys.Poll, std.sys.Clock, tls.Tls } {
-    do_run_query_mode(mut s, mut conn_slot, false)
+    do_run_query_mode(mut s, mut conn_slot, s.read_only_session)
 }
 
 fn set_sql_text(mut s: AppState, move q: str) {
@@ -611,13 +613,29 @@ pub fn on_msg(mut s: AppState, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         }
         .RunQuery => {
             s.sql_risk = analyze_sql_safety(s.sql)
-            if s.sql_risk is .Destructive(_) {
+            if s.read_only_session && !(s.sql_risk is .Safe) {
+                s.status = "Read-Only session active — switch to Read-Write to run mutating SQL"
+            } else if s.sql_risk is .Destructive(_) {
                 s.status = "Review destructive SQL warning and click 'Confirm & Run' to execute"
             } else {
                 s.pending = .RunQuery
             }
         }
-        .ForceRunQuery => s.pending = .RunQuery
+        .ForceRunQuery => {
+            if s.read_only_session {
+                s.status = "Read-Only session active — switch to Read-Write first"
+            } else {
+                s.pending = .RunQuery
+            }
+        }
+        .ToggleReadOnlySession => {
+            s.read_only_session = !s.read_only_session
+            s.status = if s.read_only_session {
+                "Session locked to Read-Only (BEGIN READ ONLY enforced)"
+            } else {
+                "Session unlocked to Read-Write (mutations allowed with confirmation)"
+            }
+        }
         .AskAiSql => {
             s.pending = .AskAi(false)
             s.status = "Searching schema vectors & asking ${s.llm.model}..."
@@ -1119,6 +1137,11 @@ pub fn draw(s: AppState, mut v: ui.View<Msg>) {
                 sym_icon(mut v, "rag_ic", "sparkles", 12.0, txt_iris)
                 v.text("rag_badge", "RAG ${s.tables.len()}", txt_iris)
             }
+            let ro_sym = if s.read_only_session { "lock.fill" } else { "lock.open.fill" }
+            let ro_lbl = if s.read_only_session { "Read-Only" } else { "Read-Write" }
+            let ro_st = if s.read_only_session { btn_secondary } else { btn_sky }
+            let ro_txt = if s.read_only_session { txt_mint } else { txt_amber }
+            icon_pill_btn(mut v, "ro_btn", ro_sym, ro_lbl, ro_st, ro_txt, ro_txt, Msg.ToggleReadOnlySession)
             if !s.connected || s.editing_url {
                 v.field("url", "postgres://user:pass@host:5432/db", s.url, ui.FieldSpec { w: .Fill, h: .Fixed { pt: 34.0 }, style: bg_field }, { move val => Msg.SetUrl(move val) })
                 v.key(.Tab, ui.Mods {}, Msg.FocusTarget("nl"))
@@ -1836,6 +1859,10 @@ test "on_msg updates url, sql safety, prompt, and onboarding" {
     assert s.sql_risk is .Destructive(_)
     on_msg(mut s, Msg.RunQuery, mut cmds)
     assert s.pending == .None
+    on_msg(mut s, Msg.ForceRunQuery, mut cmds)
+    assert s.pending == .None
+    on_msg(mut s, Msg.ToggleReadOnlySession, mut cmds)
+    assert !s.read_only_session
     on_msg(mut s, Msg.ForceRunQuery, mut cmds)
     assert s.pending == .RunQuery
     assert parse_conn_label("postgres://rag:pass@localhost:5432/testdb?sslmode=prefer") == "testdb @ localhost:5432"
