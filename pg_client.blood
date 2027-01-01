@@ -215,6 +215,21 @@ pub fn build_fk_join_sql(fk: ForeignKeyInfo, limit: u64) -> str fails { pg.Error
     "SELECT a.*, b.* FROM $fs.$ft a JOIN $ts.$tt b ON a.$fc = b.$tc LIMIT $limit;"
 }
 
+pub fn run_query_readonly(mut conn: pg.Conn, sql: str) -> GridData needs { std.sys.Net, std.sys.Poll, std.sys.Clock, tls.Tls } fails { pg.Error } {
+    let _ = conn.simple_query("BEGIN READ ONLY; SET LOCAL statement_timeout = '15000';")?
+    let res = try { run_query(mut conn, sql)? }
+    match move res {
+        .Ok(grid) => {
+            let _ = conn.simple_query("COMMIT;")?
+            grid
+        }
+        .Err(e) => {
+            let _ = conn.simple_query("ROLLBACK;")?
+            fail e
+        }
+    }
+}
+
 pub fn run_query(mut conn: pg.Conn, sql: str) -> GridData needs { std.sys.Net, std.sys.Poll, std.sys.Clock, tls.Tls } fails { pg.Error } {
     let t0 = std.sys.Clock.now()
     let results = conn.simple_query(sql)?

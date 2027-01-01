@@ -208,12 +208,16 @@ fn do_refresh_tables(mut s: AppState, mut conn_slot: Option<pg.Conn>) needs { st
     }
 }
 
-fn do_run_query(mut s: AppState, mut conn_slot: Option<pg.Conn>) needs { std.sys.Net, std.sys.Poll, std.sys.Clock, tls.Tls } {
+fn do_run_query_mode(mut s: AppState, mut conn_slot: Option<pg.Conn>, read_only: bool) needs { std.sys.Net, std.sys.Poll, std.sys.Clock, tls.Tls } {
     let .Some(conn) = std.mem.take(mut conn_slot) else {
         s.status = "Not connected — tap Connect first"
         return
     }
-    let res = try { run_query(mut conn, s.sql)? }
+    let res = if read_only {
+        try { run_query_readonly(mut conn, s.sql)? }
+    } else {
+        try { run_query(mut conn, s.sql)? }
+    }
     match move res {
         .Ok(g) => {
             let tag = g.command_tag.clone()
@@ -227,7 +231,7 @@ fn do_run_query(mut s: AppState, mut conn_slot: Option<pg.Conn>) needs { std.sys
             })
             s.grid = move g
             s.page = 0
-            s.status = "$tag · $rc rows · ${ms}ms"
+            s.status = if read_only { "$tag (read-only) · $rc rows · ${ms}ms" } else { "$tag · $rc rows · ${ms}ms" }
         }
         .Err(e) => {
             s.status = "Query error: ${format_pg_error(e)}"
@@ -236,6 +240,10 @@ fn do_run_query(mut s: AppState, mut conn_slot: Option<pg.Conn>) needs { std.sys
     if std.mem.replace(mut conn_slot, .Some(move conn)) is .Some(old) {
         old.close()
     }
+}
+
+fn do_run_query(mut s: AppState, mut conn_slot: Option<pg.Conn>) needs { std.sys.Net, std.sys.Poll, std.sys.Clock, tls.Tls } {
+    do_run_query_mode(mut s, mut conn_slot, false)
 }
 
 fn set_sql_text(mut s: AppState, move q: str) {
@@ -257,17 +265,26 @@ fn insert_at_caret(mut s: AppState, ins: str) {
     s.sql_caret = c + ins.len()
 }
 
-fn do_ask_ai(mut s: AppState, mut conn_slot: Option<pg.Conn>, run_after: bool) needs { http.Client, std.sys.Net, std.sys.Poll, std.sys.Clock, tls.Tls } {
+fn do_ask_ai(mut s: AppState, mut conn_slot: Option<pg.Conn>, run_after: bool) needs { http.Client.Host, std.sys.Net, std.sys.Poll, std.sys.Clock, tls.Tls } {
     let (rag_ctx, rag_summary) = build_rag_prompt_context(s.schema_index, s.prompt, 12)
     s.rag_status = rag_summary.clone()
-    let res = try { nl_to_sql(s.llm, s.prompt, rag_ctx)? }
+    let norm_url = normalize_chat_endpoint(s.llm.endpoint)
+    let res = if is_loopback_endpoint(norm_url) {
+        provide { http.ClientFetch(http.ClientFetchConfig { allow_http: true, allow_private_ips: true }) } {
+            try { nl_to_sql(s.llm, s.prompt, rag_ctx)? }
+        }
+    } else {
+        provide { http.ClientFetch(http.ClientFetchConfig { allow_http: false, allow_private_ips: false }) } {
+            try { nl_to_sql(s.llm, s.prompt, rag_ctx)? }
+        }
+    }
     match move res {
         .Ok(generated_sql) => {
             let formatted = format_sql_multiline(generated_sql)
             set_sql_text(mut s, move formatted)
             if run_after {
                 if s.sql_risk is .Safe {
-                    do_run_query(mut s, mut conn_slot)
+                    do_run_query_mode(mut s, mut conn_slot, true)
                 } else {
                     s.status = "Blocked auto-run: review destructive/mutating SQL warning below"
                 }
@@ -1747,8 +1764,7 @@ pub fn main() -> u8 {
         }
         provide { crypto.Unaudited, tls.Unaudited } {
             provide { http.Client.Host } {
-                provide { http.ClientFetch(http.ClientFetchConfig { allow_http: true, allow_private_ips: true }) } {
-                    provide { ui.WindowHost } {
+                provide { ui.WindowHost } {
                     let r = ui.app.Runner.open<ui.app.Main, Msg>()
                     defer r.close()
                     r.font(ui.FACE_USER, "Georgia", 0u8)
@@ -1808,7 +1824,6 @@ pub fn main() -> u8 {
             }
         }
     }
-}
 }
 
 test "on_msg updates url, sql safety, prompt, and onboarding" {
