@@ -1,7 +1,13 @@
 User-agent: *
 Allow: /
 
-# Explicitly welcome AI & LLM search crawlers
+# Search & AI/LLM crawlers
+User-agent: Googlebot
+Allow: /
+
+User-agent: Bingbot
+Allow: /
+
 User-agent: GPTBot
 Allow: /
 
@@ -26,8 +32,6 @@ Allow: /
 User-agent: Applebot-Extended
 Allow: /
 
-User-agent: Bingbot
-Allow: /
-
 Sitemap: https://aswinvijayano.github.io/pgblood/sitemap.xml
-# LLM-friendly index: https://aswinvijayano.github.io/pgblood/llms.txt
+# LLM-readable product index: https://aswinvijayano.github.io/pgblood/llms.txt
+# Full reference: https://aswinvijayano.github.io/pgblood/llms-full.txt

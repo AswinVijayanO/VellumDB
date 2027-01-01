@@ -1,11 +1,13 @@
 # pgblood — Full Product & Architecture Reference
 
-> pgblood is an open-source, GPU-native macOS PostgreSQL client built from the ground up in the Blood programming language. Its primary superpower is accurate natural-language-to-SQL querying using Schema Vector RAG + Foreign-Key Graph traversal, paired with Bring Your Own AI (local or cloud) and destructive SQL guardrails.
+> pgblood is an open-source, GPU-native macOS PostgreSQL client built from the ground up in the Blood programming language. Its primary superpower is accurate natural-language-to-SQL querying using Schema Vector RAG + Foreign-Key Graph traversal, paired with Bring Your Own AI (local or cloud), macOS Keychain credential storage, and Read-Only session enforcement.
 
 ## Status & Availability
 - **Current Stage:** Early Pre-Alpha / Active Development
 - **Public Packaged Builds:** Coming Soon (macOS Apple Silicon; early source builds available via `blood build --release`)
+- **Website:** https://aswinvijayano.github.io/pgblood/
 - **Repository:** https://github.com/AswinVijayanO/pgblood
+- **blood.so Listing:** https://blood.so/project/aswinvijayano--pgblood/
 - **License:** MIT
 
 ## Why pgblood Exists
@@ -15,35 +17,35 @@ pgblood takes the opposite approach:
 - **Zero Electron, zero JVM, zero telemetry.**
 - **Local-first Schema RAG** that understands your relational graph before prompting your own LLM.
 
-## Key Capabilities
+## Key Capabilities & Security Model
 
 ### 1. Natural Language Querying with FK-Graph Schema RAG
-- On onboarding or re-indexing, `pgblood` inspects `pg_catalog` (`pg_class`, `pg_namespace`, `pg_attribute`, `pg_constraint`) to build an in-memory 128-dim L2-normalized vector index and a foreign-key adjacency graph.
-- When you ask a question in plain English, `pgblood` retrieves the top-K relevant tables and expands across foreign-key hops so the LLM sees exact table names, column names, types, and join paths.
-- Supports complex PostgreSQL queries: `WITH RECURSIVE`, `DENSE_RANK()`, `RANK()`, multi-table JOINs, and aggregations.
+- On onboarding or re-indexing, `pgblood` inspects `pg_catalog` (`pg_class`, `pg_namespace`, `pg_attribute`, `pg_constraint`) to build an in-memory 128-dim vector index and a foreign-key adjacency graph.
+- When you ask a question in plain English, `pgblood` retrieves the top-K relevant tables, expands across foreign-key hops, and emits only FKs touching matched tables.
+- Schema metadata is wrapped in `<schema_context>` inside the `user` message (not the `system` prompt) to mitigate indirect prompt injection.
 
 ### 2. Bring Your Own AI (BYOAI)
 - Works with any OpenAI-compatible `/v1/chat/completions` endpoint.
-- Supports local `http://localhost` and private IP endpoints out of the box (LM Studio, Ollama, MLX, llama.cpp) as well as cloud providers (OpenAI, Groq, OpenRouter, Gemini).
-- API keys are masked in the UI and stored locally at `~/.pgblood/config.json`.
+- Plaintext `http://` and private-IP fetches are strictly scoped to loopback (`localhost`, `127.0.0.1`, `[::1]`); remote endpoints require HTTPS.
+- Credentials (`db_url` password and `llm_api_key`) are stored in macOS Keychain (`com.aswinvijayano.pgblood`), while `~/.pgblood/config.json` is written with `0600` permissions and redacted passwords.
 
-### 3. Destructive SQL Guardrails
-- Real-time SQL safety analyzer flags `DROP`, `TRUNCATE`, `DELETE` (with elevated alert when `WHERE` is missing), `UPDATE` (with elevated alert when `WHERE` is missing), `ALTER`, and `INSERT`.
-- Blocks automatic execution of AI-generated mutating queries until explicitly confirmed.
+### 3. Read-Only Session Lock & Token-Based SQL Guardrails
+- Connections default to **Read-Only** mode, wrapping queries in `BEGIN READ ONLY; SET LOCAL statement_timeout = '15000';` on PostgreSQL itself.
+- A comment- and literal-aware SQL tokenizer (`extract_sql_keywords`) flags `DROP`, `TRUNCATE`, `DELETE`, `UPDATE`, `COPY`, `DO`, `GRANT`, `REVOKE`, `INSERT`, `ALTER`, `CREATE`, `MERGE`, and `CALL` before execution.
 
 ### 4. Built-In Developer Workspace
 - **Explorer Tree:** `Connections → Schemas → Tables, Views, Sequences, Functions` with live search filtering and row estimates.
-- **Unified SQL Editor:** Monospace syntax highlighting, auto-indentation, line numbers, and real-time syntax diagnostics (unclosed strings, unmatched parentheses).
+- **Unified SQL Editor:** Monospace syntax highlighting, auto-indentation, line numbers, and real-time syntax diagnostics.
 - **GPU ER Diagram Canvas:** Interactive entity-relationship diagram rendered directly on Metal GPU with foreign-key edges, self-referencing hierarchy curves, and one-click `Preview JOIN` generation.
 - **Multi-Tab Queries, History & Export:** Tabbed SQL workspace, query history, nanosecond execution timing, and CSV/JSON export.
 
 ## Frequently Asked Questions
 
 **Q: When will public builds be available?**
-A: Public universal builds are coming soon. `pgblood` is currently in early pre-alpha and actively built alongside the Blood compiler (`v0.0.28`). You can star/watch the GitHub repository or compile from source on macOS Apple Silicon.
+A: Public packaged builds are coming soon. `pgblood` is currently in early pre-alpha and actively built alongside the Blood compiler (`v0.0.28`). You can star/watch the GitHub repository or compile from source on macOS Apple Silicon.
 
 **Q: Do I have to pay for AI credits?**
 A: No. `pgblood` is 100% Bring Your Own AI. Run a free local model with LM Studio or Ollama, or plug in your own API key.
 
-**Q: What is Blood?**
-A: Blood (`https://blood-lang.org`) is a systems programming language with algebraic effects, value semantics, and a native Metal GPU UI framework (`ui` / `ui.app`).
+**Q: How does pgblood protect my database and API keys?**
+A: Connections default to `BEGIN READ ONLY` with a 15s statement timeout, a token-based SQL guardrail blocks unconfirmed mutating/destructive queries, and passwords/API keys are stored in macOS Keychain rather than plaintext JSON.

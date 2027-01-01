@@ -5,47 +5,58 @@
 <h1 align="center">pgblood</h1>
 
 <p align="center">
-  <strong>A high-performance, GPU-native macOS PostgreSQL client with built-in Schema Vector RAG and AI SQL guardrails — written in <a href="https://blood-lang.org">Blood</a>.</strong>
+  <strong>Query PostgreSQL in natural language — a 3.5 MB GPU-native macOS client with FK-Graph Schema RAG, Bring Your Own AI, and built-in SQL guardrails, written from the ground up in <a href="https://blood-lang.org">Blood</a>.</strong>
 </p>
 
 <p align="center">
+  <a href="https://aswinvijayano.github.io/pgblood/">
+    <img src="https://img.shields.io/badge/website-pgblood-D8FF4B?labelColor=181D1A" alt="pgblood Website" />
+  </a>
+  <a href="https://blood.so/project/aswinvijayano--pgblood/?utm_source=github&utm_medium=badge">
+    <img src="https://blood.so/badges/aswinvijayano--pgblood.svg" alt="Listed on blood.so" />
+  </a>
   <a href="https://github.com/AswinVijayanO/pgblood/actions/workflows/ci.yml">
     <img src="https://github.com/AswinVijayanO/pgblood/actions/workflows/ci.yml/badge.svg" alt="CI Build" />
   </a>
   <img src="https://img.shields.io/badge/status-pre--alpha%20%2F%20still%20building-orange" alt="Status: Still Building" />
-  <img src="https://img.shields.io/badge/platform-macOS%2015%2B%20Apple%20Silicon-blue" alt="macOS Apple Silicon" />
+  <img src="https://img.shields.io/badge/platform-macOS%20Apple%20Silicon-blue" alt="macOS Apple Silicon" />
   <img src="https://img.shields.io/badge/license-MIT-green" alt="MIT License" />
 </p>
 
 > **Public Open Source · Still Building**
-> `pgblood` is a public open-source project currently in **early pre-alpha**. It is actively under development alongside the [Blood programming language](https://github.com/anomalyco/blood) (`v0.0.28`), and APIs/features are evolving rapidly. Contributions, issues, and ideas are welcome!
+> `pgblood` is a public open-source project currently in **early pre-alpha** (public packaged releases coming soon). It is actively developed alongside the [Blood programming language](https://github.com/anomalyco/blood) (`v0.0.28`). Contributions, issues, and ideas are welcome!
 
 ---
 
-## Features
+## Key Highlights
 
-* **Native GPU-Rendered UI:** Built directly on Blood's `ui` and `ui.app` packages with an Apple System Dark / Liquid Glass aesthetic (`Squircle` grouped cards, `Capsule` pill controls, and 3.1 MB single-binary footprint).
-* **Onboarding & Schema Vector RAG:**
-  * Guided onboarding connects to PostgreSQL and queries `pg_catalog` (`pg_class`, `pg_namespace`, `pg_attribute`) to index every table, column name, and data type into an in-memory **128-dim L2-normalized vector index**.
-  * Natural-language prompts retrieve the top-K most relevant tables and columns via cosine similarity before calling your LLM.
-* **Bring Your Own LLM (Local or Cloud):**
-  * Works with any OpenAI-compatible `/v1/chat/completions` endpoint — including **LM Studio**, **Ollama**, and **OpenAI**.
-  * Automatically normalizes base URLs (e.g. `http://localhost:1235/v1` → `http://localhost:1235/v1/chat/completions`) and permits local `http://localhost` / private IP calls.
-* **Destructive & Mutating SQL Guardrails:**
-  * Real-time SQL risk analysis flags `DELETE` (including missing `WHERE`), `UPDATE` (with extra warning if `WHERE` is missing), `DROP`, `TRUNCATE`, `ALTER`, and `INSERT`.
-  * Blocks auto-execution on AI-generated destructive queries and requires an explicit **Confirm & Run** click.
-* **Paginated Result Grid:** Fast 100-row windowed rendering with nanosecond query timing.
-* **Entity-Relationship (ER) Diagram & JOIN Preview:** Inspects `pg_catalog.pg_constraint` to display entity cards, column types, foreign key links (`→ target.col`), and one-click **Preview JOIN** queries.
+* **Natural Language Querying (FK-Graph Schema RAG):**
+  * Inspects `pg_catalog` (`pg_class`, `pg_namespace`, `pg_attribute`, `pg_constraint`) to index tables, columns, types, and foreign-key relationships into an in-memory **128-dim L2-normalized vector index + FK adjacency graph**.
+  * Expands across multi-hop foreign keys so your LLM writes accurate `JOIN`s, `WITH RECURSIVE` CTEs, and window functions without hallucinating columns.
+* **Bring Your Own AI (Local or Cloud):**
+  * Works with any OpenAI-compatible `/v1/chat/completions` endpoint — **LM Studio**, **Ollama**, **Apple MLX**, **Groq**, **OpenRouter**, **Gemini**, or **OpenAI**.
+  * Automatically normalizes base URLs (e.g. `http://localhost:1235/v1` → `http://localhost:1235/v1/chat/completions`) and restricts plaintext `http://` / private IPs strictly to loopback (`localhost` / `127.0.0.1` / `[::1]`).
+* **Built from the Ground Up in Blood (`~3.5 MB` Metal GPU):**
+  * Native macOS Metal GPU UI in a **Tactile Neo-Swiss + Georgia Serif** design system — zero Electron, zero JVM, zero webview bloat.
+* **Security-First Design:**
+  * **Default Read-Only Session Lock:** One-click `Read-Only` / `Read-Write` toggle in the Connection Bar enforcing `BEGIN READ ONLY; SET LOCAL statement_timeout = '15000';` on PostgreSQL.
+  * **Token-Based SQL Guardrails:** Strips comments and string/identifier literals before flagging `DROP`, `TRUNCATE`, `DELETE`, `UPDATE`, `COPY`, `DO`, `GRANT`, `REVOKE`, `INSERT`, `ALTER`, `CREATE`, `MERGE`, and `CALL`.
+  * **macOS Keychain Secrets:** Stores DB URLs (with passwords) and LLM API keys in macOS Keychain (`com.aswinvijayano.pgblood`), writing only password-redacted config to `0600` `~/.pgblood/config.json`.
+  * **Prompt-Isolated & Scoped RAG:** Only foreign keys touching top-K matched tables are sent, inside delimited `<schema_context>` blocks.
+* **Developer Workspace:**
+  * Collapsible Explorer tree (`Connections → Schemas → Tables, Views, Sequences, Functions`) with live search filtering.
+  * Unified monospace SQL editor with syntax highlighting, auto-indentation, multi-tab queries, history, CSV/JSON export, and real-time syntax diagnostics.
+  * GPU-rendered **Entity-Relationship (ER) Diagram** with foreign-key edges, self-referencing hierarchies, and one-click **Preview JOIN** queries.
 
 ---
 
 ## Screenshots
 
+### Workspace, Schema RAG & SQL Diagnostics
+![pgblood Workspace](assets/workspace.png)
+
 ### Onboarding & Schema Vector Indexing
 ![pgblood Onboarding](assets/onboard.png)
-
-### Workspace, Schema RAG & Destructive SQL Guardrail
-![pgblood Workspace and Guardrail](assets/workspace.png)
 
 ### Entity-Relationship (ER) Diagram & Foreign Key Explorer
 ![pgblood ER Diagram](assets/er_diagram.png)
@@ -54,16 +65,11 @@
 
 ## Quick Start
 
-### Option 1: Download Initial Build (`macOS Apple Silicon`)
-An initial prebuilt `macos-arm64` binary archive is included in [`dist/pgblood-macos-arm64.tar.gz`](dist/pgblood-macos-arm64.tar.gz) (and on [GitHub Releases](https://github.com/AswinVijayanO/pgblood/releases)):
+### Public Builds Coming Soon (`macOS Apple Silicon`)
+Early pre-alpha archives are available in [`dist/`](dist/) and [GitHub Releases](https://github.com/AswinVijayanO/pgblood/releases); signed & notarized public builds are coming soon.
 
-```bash
-tar -xzf dist/pgblood-macos-arm64.tar.gz
-./pgblood
-```
-
-### Option 2: Build from Source
-Requires **macOS 15+ on Apple Silicon** with Xcode Command Line Tools and [Blood](https://blood-lang.org) (`0.0.28`):
+### Build from Source
+Requires **macOS on Apple Silicon** with Xcode Command Line Tools and [Blood](https://blood-lang.org) (`0.0.28`):
 
 ```bash
 # Install Blood
@@ -76,18 +82,19 @@ cd pgblood
 blood check
 blood test
 blood lint
-blood build -o pgblood
+blood build --release main.blood -o pgblood
 ./pgblood
 ```
 
 ---
 
-## Roadmap (In Progress)
-- [ ] Multi-tab SQL editors & saved connection profiles
-- [ ] Virtualized horizontal + vertical grid scrolling & column resizing
+## Roadmap
+- [x] Multi-tab SQL editors & Keychain-backed connection profiles
+- [x] CSV / JSON result export & query history
+- [x] Default Read-Only session lock & macOS Keychain secret storage
+- [ ] Apple Developer ID code-signing & notarization ([#4](https://github.com/AswinVijayanO/pgblood/issues/4))
+- [ ] Optional remote/local `/v1/embeddings` & enum value sampling for Schema RAG ([#5](https://github.com/AswinVijayanO/pgblood/issues/5))
 - [ ] `EXPLAIN ANALYZE` visual query plan tree
-- [ ] CSV / JSON / Parquet result export
-- [ ] Optional remote embedding model support (`/v1/embeddings`) alongside local vector indexing
 
 ---
 

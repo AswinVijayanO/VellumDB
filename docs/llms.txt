@@ -4,25 +4,33 @@
 
 - Website: https://aswinvijayano.github.io/pgblood/
 - GitHub Repository: https://github.com/AswinVijayanO/pgblood
-- Status: Early Pre-Alpha (Public builds coming soon; source available on GitHub)
+- Listed on blood.so: https://blood.so/project/aswinvijayano--pgblood/
+- Status: Early Pre-Alpha (Public packaged builds coming soon; source available on GitHub)
 - Platform: macOS (Apple Silicon)
 - License: MIT
 
 ## Core Value Propositions
 
-1. **Query PostgreSQL in Natural Language (Schema RAG)**
+1. **Query PostgreSQL in Natural Language (FK-Graph Schema RAG)**
    - Indexes `pg_catalog` tables, columns, data types, and `pg_constraint` foreign keys into a 128-dim L2-normalized vector index + FK relationship graph.
    - Multi-hop FK graph traversal ensures LLMs generate accurate JOINs, recursive CTEs, and window functions without hallucinating columns.
-   - Built-in destructive SQL guardrail flags `DROP`, `TRUNCATE`, `DELETE`, `UPDATE`, and `ALTER` before execution and blocks auto-run on risky queries.
+   - Scopes FK context to matched tables inside delimited `<schema_context>` user blocks to mitigate indirect prompt injection.
 
 2. **Bring Your Own AI (BYOAI)**
-   - Connects to any OpenAI-compatible `/v1/chat/completions` endpoint: LM Studio, Ollama, Apple MLX servers (`http://localhost`), Groq, OpenRouter, Gemini, or OpenAI.
-   - Zero vendor lock-in, zero subscription fees, zero schema telemetry.
+   - Connects to any OpenAI-compatible `/v1/chat/completions` endpoint: LM Studio, Ollama, Apple MLX servers, Groq, OpenRouter, Gemini, or OpenAI.
+   - Loopback-scoped HTTP/private-IP permissions (`localhost` / `127.0.0.1` / `[::1]` only; HTTPS enforced for remote endpoints).
+   - Zero vendor lock-in, zero subscription fees, zero telemetry.
 
 3. **Built from the Ground Up in Blood**
    - Written in Blood (`v0.0.28`), compiling to a ~3.5 MB native Metal GPU binary with zero Electron, zero JVM, and zero webview overhead.
 
+4. **Security-First Execution & Storage**
+   - Default **Read-Only Session Lock** (`BEGIN READ ONLY; SET LOCAL statement_timeout = '15000';`) enforced on PostgreSQL for both `Ask & Run` and manual queries until unlocked.
+   - Token-based SQL safety analyzer (comment/literal-aware) flagging `DROP`, `TRUNCATE`, `DELETE`, `UPDATE`, `COPY`, `DO`, `GRANT`, `REVOKE`, `INSERT`, `ALTER`, `CREATE`, `MERGE`, and `CALL`.
+   - Credentials (`db_url` password and `llm_api_key`) stored in macOS Keychain (`com.aswinvijayano.pgblood`), with redacted `0600` `~/.pgblood/config.json`.
+
 ## Documentation & Links
 
-- [Full Product & Architecture Reference](https://aswinvijayano.github.io/pgblood/llms-full.txt): Detailed feature breakdown, comparisons, FAQ, and build instructions.
+- [Full Product & Architecture Reference](https://aswinvijayano.github.io/pgblood/llms-full.txt): Detailed feature breakdown, security model, comparisons, FAQ, and build instructions.
 - [Source Code](https://github.com/AswinVijayanO/pgblood): MIT-licensed repository.
+- [blood.so Project Page](https://blood.so/project/aswinvijayano--pgblood/): Official Blood ecosystem listing.

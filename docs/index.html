@@ -51,6 +51,10 @@
         "license": "https://opensource.org/licenses/MIT",
         "url": "https://aswinvijayano.github.io/pgblood/",
         "codeRepository": "https://github.com/AswinVijayanO/pgblood",
+        "sameAs": [
+          "https://github.com/AswinVijayanO/pgblood",
+          "https://blood.so/project/aswinvijayano--pgblood/"
+        ],
         "screenshot": "https://aswinvijayano.github.io/pgblood/assets/workspace.png",
         "description": "A GPU-native macOS PostgreSQL client written from the ground up in Blood, featuring FK-Graph Schema RAG for natural-language SQL generation, Bring Your Own AI (local or cloud), interactive ER diagrams, and destructive SQL guardrails.",
         "featureList": [
@@ -485,9 +489,9 @@
           </article>
           <article class="card reveal delay-3">
             <span class="pill pill-sky" style="width:fit-content">Zero Telemetry</span>
-            <h3>Local Config &amp; Masked Secrets</h3>
+            <h3>macOS Keychain &amp; Read-Only Lock</h3>
             <p style="color:var(--muted); margin:0;">
-              Connection URLs and API keys are masked like passwords in the workspace and saved locally at <code>~/.pgblood/config.json</code>. Re-index your schema anytime in one click.
+              DB passwords and LLM API keys are stored in macOS Keychain, never plaintext JSON. Sessions default to <code>BEGIN READ ONLY</code> with a one-click lock toggle in the header.
             </p>
           </article>
         </div>
@@ -630,7 +634,10 @@ blood build --release main.blood -o pgblood</code></pre>
       <div>
         <strong>pgblood</strong> · Open Source (MIT) · Built from the ground up in <a href="https://blood-lang.org" target="_blank" rel="noopener" style="text-decoration:underline;">Blood</a>.
       </div>
-      <div style="display:flex; gap:18px; flex-wrap:wrap;">
+      <div style="display:flex; gap:18px; flex-wrap:wrap; align-items:center;">
+        <a href="https://blood.so/project/aswinvijayano--pgblood/?utm_source=github&utm_medium=badge" target="_blank" rel="noopener">
+          <img src="https://blood.so/badges/aswinvijayano--pgblood.svg" alt="Listed on blood.so" height="20" style="display:block;" />
+        </a>
         <a href="https://github.com/AswinVijayanO/pgblood" target="_blank" rel="noopener">GitHub</a>
         <a href="llms.txt">llms.txt</a>
         <a href="llms-full.txt">llms-full.txt</a>
