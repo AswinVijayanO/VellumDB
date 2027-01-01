@@ -1,9 +1,9 @@
-# AskDB
+# VellumDB
 
 > Native macOS database client with natural-language querying (Schema Vector + Foreign-Key RAG), Bring Your Own AI (local or cloud), and GPU-rendered UI — built from the ground up in the Blood programming language. (PostgreSQL live today; MySQL, SQLite, DuckDB coming soon.)
 
-- Website: https://aswinvijayano.github.io/AskDB/
-- GitHub Repository: https://github.com/AswinVijayanO/AskDB
+- Website: https://aswinvijayano.github.io/VellumDB/
+- GitHub Repository: https://github.com/AswinVijayanO/VellumDB
 - Listed on blood.so: https://blood.so/project/aswinvijayano--pgblood/
 - Status: Early Pre-Alpha (Public packaged builds coming soon; source available on GitHub)
 - Platform: macOS (Apple Silicon)
@@ -27,10 +27,10 @@
 4. **Security-First Execution & Storage**
    - Default **Read-Only Session Lock** (`BEGIN READ ONLY; SET LOCAL statement_timeout = '15000';`) enforced on the database for both `Ask & Run` and manual queries until unlocked.
    - Token-based SQL safety analyzer (comment/literal-aware) flagging `DROP`, `TRUNCATE`, `DELETE`, `UPDATE`, `COPY`, `DO`, `GRANT`, `REVOKE`, `INSERT`, `ALTER`, `CREATE`, `MERGE`, and `CALL`.
-   - Credentials stored in macOS Keychain (`com.aswinvijayano.askdb`), with password-redacted `0600` `~/.askdb/config.json`.
+   - Credentials stored in macOS Keychain (`com.aswinvijayano.vellumdb`), with password-redacted `0600` `~/.vellumdb/config.json`.
 
 ## Documentation & Links
 
-- [Full Product & Architecture Reference](https://aswinvijayano.github.io/AskDB/llms-full.txt): Detailed feature breakdown, security model, comparisons, FAQ, and build instructions.
-- [Source Code](https://github.com/AswinVijayanO/AskDB): MIT-licensed repository.
+- [Full Product & Architecture Reference](https://aswinvijayano.github.io/VellumDB/llms-full.txt): Detailed feature breakdown, security model, comparisons, FAQ, and build instructions.
+- [Source Code](https://github.com/AswinVijayanO/VellumDB): MIT-licensed repository.
 - [blood.so Project Page](https://blood.so/project/aswinvijayano--pgblood/): Official Blood ecosystem listing.

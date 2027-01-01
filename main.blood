@@ -1,4 +1,4 @@
-namespace askdb
+namespace vellumdb
 
 pub enum Msg {
     SetUrl(str)
@@ -171,7 +171,7 @@ fn persist_state(mut s: AppState) needs { std.sys.Env, std.sys.Fs, std.sys.Proce
         llm_api_key: s.llm.api_key.clone(),
     }) catch {
         std.sys.IoError { .. } => {
-            s.status = "Connected (warning: could not save ~/.askdb/config.json)"
+            s.status = "Connected (warning: could not save ~/.vellumdb/config.json)"
         }
     }
 }
@@ -1039,7 +1039,7 @@ pub fn draw(s: AppState, mut v: ui.View<Msg>) {
                         v.text("ob_tag_n_t", "00", txt_ink)
                     }
                     v.row("ob_tag_l", ui.Box { w: .Hug, h: .Hug, style: tag_lbl }) { mut v =>
-                        v.text("ob_tag_l_t", "ASKDB // SETUP", txt_ink)
+                        v.text("ob_tag_l_t", "VELLUMDB // SETUP", txt_ink)
                     }
                 }
                 v.text("ob_title", "Connect your PostgreSQL & LLM", txt_hero)
@@ -1090,7 +1090,7 @@ pub fn draw(s: AppState, mut v: ui.View<Msg>) {
                     sym_icon(mut v, "bt_ic", "cylinder.split.1x2", 14.0, txt_ink)
                 }
                 v.row("bt_l", ui.Box { w: .Hug, h: .Hug, style: tag_lbl }) { mut v =>
-                    v.text("bt_l_t", "AskDB", txt_brand_serif)
+                    v.text("bt_l_t", "VellumDB", txt_brand_serif)
                 }
             }
             v.row("global_actions", ui.Box { w: .Hug, h: .Hug, gap: 8.0, align: .Center }) { mut v =>
@@ -1643,7 +1643,7 @@ pub fn draw(s: AppState, mut v: ui.View<Msg>) {
 }
 
 fn render_preview_bgra(raw_path: str, mode: str) -> u8 needs { ui.WindowHost, std.sys.Fs } fails { std.sys.IoError } {
-    let sh = ui.Window.open(1280.0, 820.0, "AskDB — Natural-Language Database Client", .Dark, .Headless {})
+    let sh = ui.Window.open(1280.0, 820.0, "VellumDB — Natural-Language Database Client", .Dark, .Headless {})
     defer sh.close()
     if !sh.is_open() { return 2u8 }
     let _ = sh.font(ui.FACE_USER, "Georgia", 0u8)
@@ -1811,7 +1811,7 @@ pub fn main() -> u8 {
                     }
                     while r.next(
                         mut s,
-                        { _st, mut sh => sh.window(ui.app.MAIN, "AskDB — Natural-Language Database Client", 1280.0, 820.0) },
+                        { _st, mut sh => sh.window(ui.app.MAIN, "VellumDB — Natural-Language Database Client", 1280.0, 820.0) },
                         { _id, st, mut v => draw(st, mut v) },
                         on_msg,
                     ) {

@@ -1,4 +1,4 @@
-namespace askdb
+namespace vellumdb
 
 pub struct SqlSyntaxIssue {
     pub line: u64

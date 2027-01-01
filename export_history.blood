@@ -1,4 +1,4 @@
-namespace askdb
+namespace vellumdb
 
 pub struct QueryTab {
     pub title: str
@@ -101,7 +101,7 @@ pub fn export_grid_to_downloads(grid: GridData, ext: str) -> str needs { std.sys
     let dir = "$home/Downloads"
     std.sys.Fs.make_dir_all(dir)?
     let ts = std.sys.Clock.now() / 1_000_000_000
-    let path = "$dir/askdb_export_$ts.$ext"
+    let path = "$dir/vellumdb_export_$ts.$ext"
     let content = if ext == "json" {
         grid_to_json(grid)
     } else {

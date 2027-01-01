@@ -1,4 +1,4 @@
-namespace askdb
+namespace vellumdb
 
 pub struct TableInfo {
     pub schema: str

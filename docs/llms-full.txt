@@ -1,18 +1,18 @@
-# AskDB — Full Product & Architecture Reference
+# VellumDB — Full Product & Architecture Reference
 
-> AskDB (formerly pgblood) is an open-source, GPU-native macOS database client built from the ground up in the Blood programming language. Its primary superpower is accurate natural-language-to-SQL querying using Schema Vector RAG + Foreign-Key Graph traversal, paired with Bring Your Own AI (local or cloud), macOS Keychain credential storage, and Read-Only session enforcement.
+> VellumDB (formerly pgblood) is an open-source, GPU-native macOS database client built from the ground up in the Blood programming language. Its primary superpower is accurate natural-language-to-SQL querying using Schema Vector RAG + Foreign-Key Graph traversal, paired with Bring Your Own AI (local or cloud), macOS Keychain credential storage, and Read-Only session enforcement.
 
 ## Status & Availability
 - **Current Stage:** Early Pre-Alpha / Active Development (PostgreSQL live; MySQL, SQLite, DuckDB coming soon)
 - **Public Packaged Builds:** Coming Soon (macOS Apple Silicon; early source builds available via `blood build --release`)
-- **Website:** https://aswinvijayano.github.io/AskDB/
-- **Repository:** https://github.com/AswinVijayanO/AskDB
+- **Website:** https://aswinvijayano.github.io/VellumDB/
+- **Repository:** https://github.com/AswinVijayanO/VellumDB
 - **blood.so Listing:** https://blood.so/project/aswinvijayano--pgblood/
 - **License:** MIT
 
-## Why AskDB Exists
+## Why VellumDB Exists
 Traditional database clients (pgAdmin, DBeaver, DataGrip) are built on heavy webviews or the JVM, consuming hundreds of megabytes of RAM before opening a single query tab, while treating AI as a paid cloud add-on that ships your schema to third-party servers.
-AskDB takes the opposite approach:
+VellumDB takes the opposite approach:
 - **~3.5 MB native Metal GPU binary** compiled directly in Blood.
 - **Zero Electron, zero JVM, zero telemetry.**
 - **Local-first Schema RAG** that understands your relational graph before prompting your own LLM.
@@ -20,14 +20,14 @@ AskDB takes the opposite approach:
 ## Key Capabilities & Security Model
 
 ### 1. Natural Language Querying with FK-Graph Schema RAG
-- On onboarding or re-indexing, `AskDB` inspects database catalogs to build an in-memory 128-dim vector index and a foreign-key adjacency graph.
-- When you ask a question in plain English, `AskDB` retrieves the top-K relevant tables, expands across foreign-key hops, and emits only FKs touching matched tables.
+- On onboarding or re-indexing, `VellumDB` inspects database catalogs to build an in-memory 128-dim vector index and a foreign-key adjacency graph.
+- When you ask a question in plain English, `VellumDB` retrieves the top-K relevant tables, expands across foreign-key hops, and emits only FKs touching matched tables.
 - Schema metadata is wrapped in `<schema_context>` inside the `user` message (not the `system` prompt) to mitigate indirect prompt injection.
 
 ### 2. Bring Your Own AI (BYOAI)
 - Works with any OpenAI-compatible `/v1/chat/completions` endpoint.
 - Plaintext `http://` and private-IP fetches are strictly scoped to loopback (`localhost`, `127.0.0.1`, `[::1]`); remote endpoints require HTTPS.
-- Credentials (`db_url` password and `llm_api_key`) are stored in macOS Keychain (`com.aswinvijayano.askdb`), while `~/.askdb/config.json` is written with `0600` permissions and redacted passwords.
+- Credentials (`db_url` password and `llm_api_key`) are stored in macOS Keychain (`com.aswinvijayano.vellumdb`), while `~/.vellumdb/config.json` is written with `0600` permissions and redacted passwords.
 
 ### 3. Read-Only Session Lock & Token-Based SQL Guardrails
 - Connections default to **Read-Only** mode, wrapping queries in `BEGIN READ ONLY; SET LOCAL statement_timeout = '15000';` on the database itself.

@@ -1,4 +1,4 @@
-namespace askdb
+namespace vellumdb
 
 pub struct ColumnInfo {
     pub name: str

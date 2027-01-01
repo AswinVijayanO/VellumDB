@@ -1,4 +1,4 @@
-name: Build & Test AskDB
+name: Build & Test VellumDB
 
 on:
   push:
@@ -34,11 +34,11 @@ jobs:
 
       - name: Build native macOS arm64 release binary
         run: |
-          blood build --release -o askdb
-          tar -czf askdb-macos-arm64.tar.gz askdb
+          blood build --release -o vellumdb
+          tar -czf vellumdb-macos-arm64.tar.gz vellumdb
 
       - name: Upload build artifact
         uses: actions/upload-artifact@v4
         with:
-          name: askdb-macos-arm64
-          path: askdb-macos-arm64.tar.gz
+          name: vellumdb-macos-arm64
+          path: vellumdb-macos-arm64.tar.gz

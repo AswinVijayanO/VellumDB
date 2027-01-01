@@ -32,6 +32,6 @@ Allow: /
 User-agent: Applebot-Extended
 Allow: /
 
-Sitemap: https://aswinvijayano.github.io/AskDB/sitemap.xml
-# LLM-readable product index: https://aswinvijayano.github.io/AskDB/llms.txt
-# Full reference: https://aswinvijayano.github.io/AskDB/llms-full.txt
+Sitemap: https://aswinvijayano.github.io/VellumDB/sitemap.xml
+# LLM-readable product index: https://aswinvijayano.github.io/VellumDB/llms.txt
+# Full reference: https://aswinvijayano.github.io/VellumDB/llms-full.txt
