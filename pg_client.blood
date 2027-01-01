@@ -1,4 +1,4 @@
-namespace pgblood
+namespace askdb
 
 pub struct TableInfo {
     pub schema: str

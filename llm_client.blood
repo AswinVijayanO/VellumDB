@@ -1,4 +1,4 @@
-namespace pgblood
+namespace askdb
 
 pub struct LlmConfig {
     pub endpoint: str = "http://localhost:11434/v1/chat/completions"

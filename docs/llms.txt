@@ -1,9 +1,9 @@
-# pgblood
+# AskDB
 
-> Native macOS PostgreSQL client with natural-language querying (Schema Vector + Foreign-Key RAG), Bring Your Own AI (local or cloud), and GPU-rendered UI — built from the ground up in the Blood programming language.
+> Native macOS database client with natural-language querying (Schema Vector + Foreign-Key RAG), Bring Your Own AI (local or cloud), and GPU-rendered UI — built from the ground up in the Blood programming language. (PostgreSQL live today; MySQL, SQLite, DuckDB coming soon.)
 
-- Website: https://aswinvijayano.github.io/pgblood/
-- GitHub Repository: https://github.com/AswinVijayanO/pgblood
+- Website: https://aswinvijayano.github.io/AskDB/
+- GitHub Repository: https://github.com/AswinVijayanO/AskDB
 - Listed on blood.so: https://blood.so/project/aswinvijayano--pgblood/
 - Status: Early Pre-Alpha (Public packaged builds coming soon; source available on GitHub)
 - Platform: macOS (Apple Silicon)
@@ -11,8 +11,8 @@
 
 ## Core Value Propositions
 
-1. **Query PostgreSQL in Natural Language (FK-Graph Schema RAG)**
-   - Indexes `pg_catalog` tables, columns, data types, and `pg_constraint` foreign keys into a 128-dim L2-normalized vector index + FK relationship graph.
+1. **Query Any Database in Natural Language (FK-Graph Schema RAG)**
+   - Indexes database catalogs and foreign-key constraints into a 128-dim L2-normalized vector index + FK relationship graph.
    - Multi-hop FK graph traversal ensures LLMs generate accurate JOINs, recursive CTEs, and window functions without hallucinating columns.
    - Scopes FK context to matched tables inside delimited `<schema_context>` user blocks to mitigate indirect prompt injection.
 
@@ -25,12 +25,12 @@
    - Written in Blood (`v0.0.28`), compiling to a ~3.5 MB native Metal GPU binary with zero Electron, zero JVM, and zero webview overhead.
 
 4. **Security-First Execution & Storage**
-   - Default **Read-Only Session Lock** (`BEGIN READ ONLY; SET LOCAL statement_timeout = '15000';`) enforced on PostgreSQL for both `Ask & Run` and manual queries until unlocked.
+   - Default **Read-Only Session Lock** (`BEGIN READ ONLY; SET LOCAL statement_timeout = '15000';`) enforced on the database for both `Ask & Run` and manual queries until unlocked.
    - Token-based SQL safety analyzer (comment/literal-aware) flagging `DROP`, `TRUNCATE`, `DELETE`, `UPDATE`, `COPY`, `DO`, `GRANT`, `REVOKE`, `INSERT`, `ALTER`, `CREATE`, `MERGE`, and `CALL`.
-   - Credentials (`db_url` password and `llm_api_key`) stored in macOS Keychain (`com.aswinvijayano.pgblood`), with redacted `0600` `~/.pgblood/config.json`.
+   - Credentials stored in macOS Keychain (`com.aswinvijayano.askdb`), with password-redacted `0600` `~/.askdb/config.json`.
 
 ## Documentation & Links
 
-- [Full Product & Architecture Reference](https://aswinvijayano.github.io/pgblood/llms-full.txt): Detailed feature breakdown, security model, comparisons, FAQ, and build instructions.
-- [Source Code](https://github.com/AswinVijayanO/pgblood): MIT-licensed repository.
+- [Full Product & Architecture Reference](https://aswinvijayano.github.io/AskDB/llms-full.txt): Detailed feature breakdown, security model, comparisons, FAQ, and build instructions.
+- [Source Code](https://github.com/AswinVijayanO/AskDB): MIT-licensed repository.
 - [blood.so Project Page](https://blood.so/project/aswinvijayano--pgblood/): Official Blood ecosystem listing.

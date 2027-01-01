@@ -1,4 +1,4 @@
-name: Build & Test pgblood
+name: Build & Test AskDB
 
 on:
   push:
@@ -34,11 +34,11 @@ jobs:
 
       - name: Build native macOS arm64 release binary
         run: |
-          blood build --release -o pgblood
-          tar -czf pgblood-macos-arm64.tar.gz pgblood
+          blood build --release -o askdb
+          tar -czf askdb-macos-arm64.tar.gz askdb
 
       - name: Upload build artifact
         uses: actions/upload-artifact@v4
         with:
-          name: pgblood-macos-arm64
-          path: pgblood-macos-arm64.tar.gz
+          name: askdb-macos-arm64
+          path: askdb-macos-arm64.tar.gz

@@ -1,6 +1,6 @@
-namespace pgblood
+namespace askdb
 
-const KEYCHAIN_SERVICE: str = "com.aswinvijayano.pgblood"
+const KEYCHAIN_SERVICE: str = "com.aswinvijayano.askdb"
 
 @derive(std.Json)
 pub struct SavedConfig {
@@ -13,7 +13,7 @@ pub struct SavedConfig {
 
 pub fn config_file_path() -> Option<str> needs { std.sys.Env } {
     let .Some(home) = std.sys.Env.var("HOME") else { return Option.None }
-    .Some("$home/.pgblood/config.json")
+    .Some("$home/.askdb/config.json")
 }
 
 pub fn strip_db_url_password(url: str) -> str {
@@ -101,7 +101,7 @@ pub fn load_saved_config() -> Option<SavedConfig> needs { std.sys.Env, std.sys.F
 
 pub fn save_config(cfg: SavedConfig) needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { std.sys.IoError } {
     let .Some(home) = std.sys.Env.var("HOME") else { return }
-    let dir = "$home/.pgblood"
+    let dir = "$home/.askdb"
     std.sys.Fs.make_dir_all(dir)?
     run_quiet("/bin/chmod", ["700", dir.clone()])
 

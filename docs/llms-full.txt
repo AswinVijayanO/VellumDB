@@ -1,18 +1,18 @@
-# pgblood — Full Product & Architecture Reference
+# AskDB — Full Product & Architecture Reference
 
-> pgblood is an open-source, GPU-native macOS PostgreSQL client built from the ground up in the Blood programming language. Its primary superpower is accurate natural-language-to-SQL querying using Schema Vector RAG + Foreign-Key Graph traversal, paired with Bring Your Own AI (local or cloud), macOS Keychain credential storage, and Read-Only session enforcement.
+> AskDB (formerly pgblood) is an open-source, GPU-native macOS database client built from the ground up in the Blood programming language. Its primary superpower is accurate natural-language-to-SQL querying using Schema Vector RAG + Foreign-Key Graph traversal, paired with Bring Your Own AI (local or cloud), macOS Keychain credential storage, and Read-Only session enforcement.
 
 ## Status & Availability
-- **Current Stage:** Early Pre-Alpha / Active Development
+- **Current Stage:** Early Pre-Alpha / Active Development (PostgreSQL live; MySQL, SQLite, DuckDB coming soon)
 - **Public Packaged Builds:** Coming Soon (macOS Apple Silicon; early source builds available via `blood build --release`)
-- **Website:** https://aswinvijayano.github.io/pgblood/
-- **Repository:** https://github.com/AswinVijayanO/pgblood
+- **Website:** https://aswinvijayano.github.io/AskDB/
+- **Repository:** https://github.com/AswinVijayanO/AskDB
 - **blood.so Listing:** https://blood.so/project/aswinvijayano--pgblood/
 - **License:** MIT
 
-## Why pgblood Exists
-Traditional PostgreSQL clients (pgAdmin, DBeaver, DataGrip) are built on heavy webviews or the JVM, consuming hundreds of megabytes of RAM before opening a single query tab, while treating AI as a paid cloud add-on that ships your schema to third-party servers.
-pgblood takes the opposite approach:
+## Why AskDB Exists
+Traditional database clients (pgAdmin, DBeaver, DataGrip) are built on heavy webviews or the JVM, consuming hundreds of megabytes of RAM before opening a single query tab, while treating AI as a paid cloud add-on that ships your schema to third-party servers.
+AskDB takes the opposite approach:
 - **~3.5 MB native Metal GPU binary** compiled directly in Blood.
 - **Zero Electron, zero JVM, zero telemetry.**
 - **Local-first Schema RAG** that understands your relational graph before prompting your own LLM.
@@ -20,17 +20,17 @@ pgblood takes the opposite approach:
 ## Key Capabilities & Security Model
 
 ### 1. Natural Language Querying with FK-Graph Schema RAG
-- On onboarding or re-indexing, `pgblood` inspects `pg_catalog` (`pg_class`, `pg_namespace`, `pg_attribute`, `pg_constraint`) to build an in-memory 128-dim vector index and a foreign-key adjacency graph.
-- When you ask a question in plain English, `pgblood` retrieves the top-K relevant tables, expands across foreign-key hops, and emits only FKs touching matched tables.
+- On onboarding or re-indexing, `AskDB` inspects database catalogs to build an in-memory 128-dim vector index and a foreign-key adjacency graph.
+- When you ask a question in plain English, `AskDB` retrieves the top-K relevant tables, expands across foreign-key hops, and emits only FKs touching matched tables.
 - Schema metadata is wrapped in `<schema_context>` inside the `user` message (not the `system` prompt) to mitigate indirect prompt injection.
 
 ### 2. Bring Your Own AI (BYOAI)
 - Works with any OpenAI-compatible `/v1/chat/completions` endpoint.
 - Plaintext `http://` and private-IP fetches are strictly scoped to loopback (`localhost`, `127.0.0.1`, `[::1]`); remote endpoints require HTTPS.
-- Credentials (`db_url` password and `llm_api_key`) are stored in macOS Keychain (`com.aswinvijayano.pgblood`), while `~/.pgblood/config.json` is written with `0600` permissions and redacted passwords.
+- Credentials (`db_url` password and `llm_api_key`) are stored in macOS Keychain (`com.aswinvijayano.askdb`), while `~/.askdb/config.json` is written with `0600` permissions and redacted passwords.
 
 ### 3. Read-Only Session Lock & Token-Based SQL Guardrails
-- Connections default to **Read-Only** mode, wrapping queries in `BEGIN READ ONLY; SET LOCAL statement_timeout = '15000';` on PostgreSQL itself.
+- Connections default to **Read-Only** mode, wrapping queries in `BEGIN READ ONLY; SET LOCAL statement_timeout = '15000';` on the database itself.
 - A comment- and literal-aware SQL tokenizer (`extract_sql_keywords`) flags `DROP`, `TRUNCATE`, `DELETE`, `UPDATE`, `COPY`, `DO`, `GRANT`, `REVOKE`, `INSERT`, `ALTER`, `CREATE`, `MERGE`, and `CALL` before execution.
 
 ### 4. Built-In Developer Workspace
@@ -38,14 +38,3 @@ pgblood takes the opposite approach:
 - **Unified SQL Editor:** Monospace syntax highlighting, auto-indentation, line numbers, and real-time syntax diagnostics.
 - **GPU ER Diagram Canvas:** Interactive entity-relationship diagram rendered directly on Metal GPU with foreign-key edges, self-referencing hierarchy curves, and one-click `Preview JOIN` generation.
 - **Multi-Tab Queries, History & Export:** Tabbed SQL workspace, query history, nanosecond execution timing, and CSV/JSON export.
-
-## Frequently Asked Questions
-
-**Q: When will public builds be available?**
-A: Public packaged builds are coming soon. `pgblood` is currently in early pre-alpha and actively built alongside the Blood compiler (`v0.0.28`). You can star/watch the GitHub repository or compile from source on macOS Apple Silicon.
-
-**Q: Do I have to pay for AI credits?**
-A: No. `pgblood` is 100% Bring Your Own AI. Run a free local model with LM Studio or Ollama, or plug in your own API key.
-
-**Q: How does pgblood protect my database and API keys?**
-A: Connections default to `BEGIN READ ONLY` with a 15s statement timeout, a token-based SQL guardrail blocks unconfirmed mutating/destructive queries, and passwords/API keys are stored in macOS Keychain rather than plaintext JSON.
