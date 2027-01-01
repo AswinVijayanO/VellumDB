@@ -136,7 +136,10 @@
     }
 
     *, *::before, *::after { box-sizing: border-box; }
-    html { scroll-behavior: smooth; background: var(--bg); color: var(--ink); font-family: var(--sans); overflow-x: hidden; }
+    html { scroll-behavior: smooth; background: var(--bg); color: var(--ink); font-family: var(--sans); overflow-x: hidden; scroll-snap-type: y proximity; scroll-padding-top: 58px; }
+    @media (min-width: 960px) {
+      html { scroll-snap-type: y mandatory; }
+    }
     body { margin: 0; line-height: 1.55; -webkit-font-smoothing: antialiased; overflow-x: hidden; width: 100%; }
     a { color: inherit; text-decoration: none; }
     code { overflow-wrap: anywhere; word-break: break-word; }
@@ -182,9 +185,45 @@
     }
     .nav-cta:hover { background: #262E29; transform: translateY(-1px); }
 
-    /* Layout Container & Index Tags */
-    .container { max-width: 1180px; margin: 0 auto; padding: 0 24px; }
-    section { padding: 84px 0; border-bottom: 1px solid var(--line); position: relative; }
+    /* Layout Container & Presentation Slides */
+    .container { max-width: 1180px; margin: 0 auto; padding: 0 24px; width: 100%; }
+    section {
+      min-height: calc(100dvh - 58px);
+      display: flex; align-items: center;
+      padding: 56px 0; border-bottom: 1px solid var(--line); position: relative;
+      scroll-snap-align: start; scroll-snap-stop: always;
+    }
+    section .container {
+      transition: opacity 0.5s cubic-bezier(0.22, 1, 0.36, 1), transform 0.5s cubic-bezier(0.22, 1, 0.36, 1);
+    }
+    section:not(.is-active) .container {
+      opacity: 0.45; transform: translateY(14px) scale(0.988);
+    }
+    section.is-active .container {
+      opacity: 1; transform: translateY(0) scale(1);
+    }
+
+    /* Slide Counter & Floating Deck Rail */
+    .slide-counter {
+      font-family: var(--mono); font-size: 12px; font-weight: 700;
+      background: var(--well); border: 1px solid var(--ink);
+      padding: 5px 10px; border-radius: 999px; color: var(--ink);
+    }
+    .deck-rail {
+      position: fixed; right: 16px; top: 50%; transform: translateY(-50%);
+      z-index: 85; display: flex; flex-direction: column; gap: 8px;
+      background: rgba(244, 245, 240, 0.88); backdrop-filter: blur(8px);
+      border: 1px solid var(--ink); padding: 8px 6px; border-radius: 999px;
+    }
+    .deck-dot {
+      width: 26px; height: 26px; border-radius: 50%; border: 1px solid transparent;
+      background: transparent; color: var(--muted); font-family: var(--mono);
+      font-size: 10px; font-weight: 700; cursor: pointer; display: grid; place-items: center;
+      transition: all 0.15s ease; padding: 0;
+    }
+    .deck-dot:hover { color: var(--ink); background: var(--well); }
+    .deck-dot.active { background: var(--lime); color: var(--ink); border-color: var(--ink); }
+    @media (max-width: 1120px) { .deck-rail { display: none; } }
     .idx-tag { display: inline-flex; align-items: stretch; font-size: 12px; font-weight: 700; letter-spacing: 0.04em; text-transform: uppercase; margin-bottom: 18px; }
     .idx-n { background: var(--lime); color: var(--ink); border: 1px solid var(--ink); padding: 4px 9px; font-family: var(--mono); }
     .idx-l { background: var(--surface); color: var(--ink); border: 1px solid var(--ink); border-left: 0; padding: 4px 12px; }
@@ -323,12 +362,14 @@
     .delay-3 { transition-delay: 0.24s; }
 
     @media (prefers-reduced-motion: reduce) {
-      html { scroll-behavior: auto; }
-      .reveal { opacity: 1; transform: none; transition: none; }
+      html { scroll-behavior: auto; scroll-snap-type: none; }
+      .reveal, section .container { opacity: 1 !important; transform: none !important; transition: none !important; }
       .btn:hover, .nav-cta:hover { transform: none; }
     }
 
     @media (max-width: 920px) {
+      section { min-height: auto; display: block; scroll-snap-stop: normal; }
+      section:not(.is-active) .container { opacity: 1; transform: none; }
       .hero-grid, .sim-grid, .grid-3, .grid-2, .soon-box { grid-template-columns: 1fr; }
       .metric-strip { grid-template-columns: repeat(2, 1fr); }
       .nav-links { display: none; }
@@ -385,11 +426,23 @@
         <a href="#er-guardrails">ER &amp; Guardrails</a>
         <a href="#coming-soon">Coming Soon</a>
       </div>
-      <a class="nav-cta" href="https://github.com/AswinVijayanO/VellumDB" target="_blank" rel="noopener">
-        ★ Star on GitHub
-      </a>
+      <div style="display:flex; align-items:center; gap:10px;">
+        <span class="slide-counter" id="slideCounter" aria-live="polite">01 / 06</span>
+        <a class="nav-cta" href="https://github.com/AswinVijayanO/VellumDB" target="_blank" rel="noopener">
+          ★ Star on GitHub
+        </a>
+      </div>
     </nav>
   </header>
+
+  <nav class="deck-rail" aria-label="Slide Navigation">
+    <button class="deck-dot active" type="button" data-slide="0" title="Intro">00</button>
+    <button class="deck-dot" type="button" data-slide="1" title="Natural Language SQL">01</button>
+    <button class="deck-dot" type="button" data-slide="2" title="Bring Your Own AI">02</button>
+    <button class="deck-dot" type="button" data-slide="3" title="Built in Blood">03</button>
+    <button class="deck-dot" type="button" data-slide="4" title="ER &amp; Safety">04</button>
+    <button class="deck-dot" type="button" data-slide="5" title="Coming Soon">05</button>
+  </nav>
 
   <main id="top">
     <!-- 00 / HERO -->
@@ -700,6 +753,54 @@ blood build --release main.blood -o vellumdb</code></pre>
     }
     window.addEventListener('scroll', onScroll, { passive: true });
     onScroll();
+
+    // Slide tracking, deck rail clicks, and keyboard presentation navigation
+    const slides = Array.from(document.querySelectorAll('main > section'));
+    const deckDots = Array.from(document.querySelectorAll('.deck-dot'));
+    const slideCounter = document.getElementById('slideCounter');
+    let currentSlide = 0;
+
+    function setActiveSlide(idx) {
+      currentSlide = Math.max(0, Math.min(slides.length - 1, idx));
+      slides.forEach((sec, i) => sec.classList.toggle('is-active', i === currentSlide));
+      deckDots.forEach((dot, i) => dot.classList.toggle('active', i === currentSlide));
+      if (slideCounter) {
+        slideCounter.textContent = String(currentSlide + 1).padStart(2, '0') + ' / ' + String(slides.length).padStart(2, '0');
+      }
+    }
+
+    if ('IntersectionObserver' in window) {
+      const slideObserver = new IntersectionObserver((entries) => {
+        entries.forEach((entry) => {
+          if (entry.isIntersecting) {
+            const idx = slides.indexOf(entry.target);
+            if (idx !== -1) setActiveSlide(idx);
+          }
+        });
+      }, { threshold: 0.45 });
+      slides.forEach((sec) => slideObserver.observe(sec));
+    }
+    setActiveSlide(0);
+
+    deckDots.forEach((dot) => {
+      dot.addEventListener('click', () => {
+        const idx = Number(dot.dataset.slide);
+        if (slides[idx]) slides[idx].scrollIntoView({ behavior: reduceMotion ? 'auto' : 'smooth', block: 'start' });
+      });
+    });
+
+    window.addEventListener('keydown', (e) => {
+      if (e.target && (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA')) return;
+      if (e.key === 'PageDown' || (e.key === 'ArrowDown' && window.innerWidth >= 960)) {
+        e.preventDefault();
+        const next = Math.min(slides.length - 1, currentSlide + 1);
+        slides[next].scrollIntoView({ behavior: reduceMotion ? 'auto' : 'smooth', block: 'start' });
+      } else if (e.key === 'PageUp' || (e.key === 'ArrowUp' && window.innerWidth >= 960)) {
+        e.preventDefault();
+        const prev = Math.max(0, currentSlide - 1);
+        slides[prev].scrollIntoView({ behavior: reduceMotion ? 'auto' : 'smooth', block: 'start' });
+      }
+    });
 
     // IntersectionObserver single-page scroll reveal
     if (!reduceMotion && 'IntersectionObserver' in window) {
